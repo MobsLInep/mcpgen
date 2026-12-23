@@ -15,7 +15,7 @@ import type { ToolCode } from "./synthesize.js";
 
 /** Pinned dependency versions for generated projects. */
 const SDK_VERSION = "^1.21.0";
-const ZOD_VERSION = "^3.25.0";
+const ZOD_VERSION = "^4.6.6";
 const EXPRESS_VERSION = "^5.1.0";
 
 /** Auth handling requested at the CLI. */
