@@ -223,32 +223,37 @@ export const openApiExampleMock: MockUpstreamFactory = (
       });
     }
 
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => {
-        const url = req.url ?? "/";
-        const path = url.split("?")[0]!;
-        const method = req.method ?? "GET";
-        received.push({
-          method,
-          url,
-          headers: req.headers,
-          body: Buffer.concat(chunks),
+    // Node allows 16 KB of headers by default, which is less than some APIs put
+    // in the query string.
+    const server = createServer(
+      { maxHeaderSize: 16 * 1024 * 1024 },
+      (req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          const url = req.url ?? "/";
+          const path = url.split("?")[0]!;
+          const method = req.method ?? "GET";
+          received.push({
+            method,
+            url,
+            headers: req.headers,
+            body: Buffer.concat(chunks),
+          });
+          const route = routes.find(
+            (r) => r.method === method && r.regex.test(path),
+          );
+          const status = route?.status ?? 200;
+          if (status === 204) {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          res.writeHead(status, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(route ? route.body : { mock: true, path }));
         });
-        const route = routes.find(
-          (r) => r.method === method && r.regex.test(path),
-        );
-        const status = route?.status ?? 200;
-        if (status === 204) {
-          res.writeHead(204);
-          res.end();
-          return;
-        }
-        res.writeHead(status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(route ? route.body : { mock: true, path }));
-      });
-    });
+      },
+    );
 
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),

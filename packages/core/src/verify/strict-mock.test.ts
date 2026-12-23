@@ -280,6 +280,15 @@ describe("the strict mock", () => {
     expect(found[0]).toContain("cookies: expected sid=s, got nothing");
   });
 
+  it("accepts a very long query string", async () => {
+    // Some real APIs take a whole invoice as query parameters.
+    const ids = Array.from({ length: 5000 }, (_, i) => `item-${i}`);
+    const url = `/items/a%2Fb?ids=${ids.join(",")}`;
+    expect(
+      await problems([{ ...minimal, ids }], [[url, { method: "PUT" }]]),
+    ).toEqual([]);
+  });
+
   it("reports a call that never reached the API", async () => {
     expect(await problems([minimal], [])).toEqual([
       "save: expected PUT /items/a%2Fb, but no request arrived",
