@@ -201,4 +201,20 @@ describe("other places that take objects", () => {
       headers: { "x-a": "R,100,G,x y", "x-b": "R=100,G=x y" },
     });
   });
+
+  it("refuses a path value that would climb out of the path", async () => {
+    const [path, item] = Object.entries(
+      operation("op", {
+        parameters: [{ name: "q", in: "path", required: true, schema: string }],
+      }),
+    )[0]!;
+    const calls = ["..", "."].map((q) => ({ tool: "op", args: { q } }));
+    const sent = await send(document({ [`${path}/{q}/x`]: item }), calls);
+    for (const result of sent) {
+      expect(result).toHaveProperty(
+        "error",
+        expect.stringContaining("cannot be . or .."),
+      );
+    }
+  });
 });

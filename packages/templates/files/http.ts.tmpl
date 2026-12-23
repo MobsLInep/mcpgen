@@ -98,6 +98,10 @@ function fillPath(
     }
     return writeInline(key, value, layouts[key], encodeURIComponent);
   });
+  // URL parsers resolve these, which would call a different endpoint.
+  if (path.split("/").some((segment) => segment === "." || segment === "..")) {
+    throw new Error("A path parameter cannot be . or ..");
+  }
   return path;
 }
 
