@@ -9,6 +9,7 @@ import {
   type ToolCandidate,
   detectSource,
   isLowConfidence,
+  stringifySchema,
 } from "@mcpgen/core";
 import { renderTable } from "./table.js";
 
@@ -83,7 +84,7 @@ export async function runInspect(
   const absolute = resolve(source);
   const parsed = await (await detectSource(absolute)).parse();
   if (options.json) {
-    return JSON.stringify(parsed, null, 2);
+    return stringifySchema(parsed, 2);
   }
   return formatReport(source, parsed);
 }

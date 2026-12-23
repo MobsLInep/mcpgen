@@ -8,6 +8,7 @@
  * `z.unknown()` rather than guessing.
  */
 import type { JsonSchema, JsonSchemaObject } from "../ir.js";
+import { EMPTY_PATH, type SchemaPath, enter } from "../schema.js";
 
 /** Escape a string for embedding in a double-quoted TS literal. */
 function quote(text: string): string {
@@ -21,13 +22,19 @@ function isObjectSchema(schema: JsonSchema): schema is JsonSchemaObject {
 /**
  * Convert a JSON Schema fragment to a Zod expression (as source text). Does not
  * append `.optional()` — the caller decides optionality from the `required`
- * list of the enclosing object.
+ * list of the enclosing object. `path` holds the schemas being converted, so one
+ * that contains itself becomes `z.unknown()` where it repeats.
  */
-export function jsonSchemaToZod(schema: JsonSchema): string {
+export function jsonSchemaToZod(
+  schema: JsonSchema,
+  path: SchemaPath = EMPTY_PATH,
+): string {
   if (!isObjectSchema(schema)) {
     // `true`/`false` whole-schema — accept anything.
     return "z.unknown()";
   }
+  if (path.has(schema)) return "z.unknown()";
+  const inside = enter(path, schema);
 
   const enumValues = schema.enum;
   if (Array.isArray(enumValues) && enumValues.length > 0) {
@@ -55,19 +62,24 @@ export function jsonSchemaToZod(schema: JsonSchema): string {
       return "z.boolean()";
     case "array": {
       const items = schema.items as JsonSchema | undefined;
-      const inner = items ? jsonSchemaToZod(items) : "z.unknown()";
+      const inner = items ? jsonSchemaToZod(items, inside) : "z.unknown()";
       return `z.array(${inner})`;
     }
     case "object":
-      return objectSchemaToZod(schema);
+      return objectSchemaToZod(schema, inside);
     default:
       // No usable `type`: if it has properties, treat as object; else unknown.
-      return schema.properties ? objectSchemaToZod(schema) : "z.unknown()";
+      return schema.properties
+        ? objectSchemaToZod(schema, inside)
+        : "z.unknown()";
   }
 }
 
 /** Convert an object schema to a `z.object({...})` (or `z.record`) expression. */
-function objectSchemaToZod(schema: JsonSchemaObject): string {
+function objectSchemaToZod(
+  schema: JsonSchemaObject,
+  inside: SchemaPath,
+): string {
   const properties = schema.properties as
     | Record<string, JsonSchema>
     | undefined;
@@ -78,7 +90,7 @@ function objectSchemaToZod(schema: JsonSchemaObject): string {
     Array.isArray(schema.required) ? (schema.required as string[]) : [],
   );
   const entries = Object.entries(properties).map(([key, propSchema]) => {
-    let expr = jsonSchemaToZod(propSchema);
+    let expr = jsonSchemaToZod(propSchema, inside);
     const description = isObjectSchema(propSchema)
       ? (propSchema.description as string | undefined)
       : undefined;

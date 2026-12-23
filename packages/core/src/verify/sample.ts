@@ -13,6 +13,7 @@
  * the same value, which keeps verification runs reproducible.
  */
 import type { JsonSchema, JsonSchemaObject, ToolCandidate } from "../ir.js";
+import { EMPTY_PATH, type SchemaPath, enter } from "../schema.js";
 
 /** Options that steer how a value is sampled. */
 export interface SampleOptions {
@@ -44,20 +45,25 @@ function sampleString(schema: JsonSchemaObject): string {
 /** First concrete `type` for a schema that may list several. */
 function primaryType(schema: JsonSchemaObject): string | undefined {
   const t = schema.type;
-  if (Array.isArray(t)) return t.find((x) => x !== "null") as string | undefined;
+  if (Array.isArray(t))
+    return t.find((x) => x !== "null") as string | undefined;
   return typeof t === "string" ? t : undefined;
 }
 
 /**
  * Synthesize a deterministic example value for a JSON Schema. Honors `example`,
  * `default`, `const`, and `enum` when present; otherwise derives a minimal value
- * from `type`. Unknown/empty schemas fall back to a short string.
+ * from `type`. Unknown/empty schemas fall back to a short string. Where a schema
+ * contains itself the sample stops: `undefined`, which leaves the property out.
  */
 export function sampleFromSchema(
   schema: JsonSchema,
   options: SampleOptions = {},
+  path: SchemaPath = EMPTY_PATH,
 ): unknown {
   if (typeof schema === "boolean") return schema ? {} : undefined;
+  if (path.has(schema)) return undefined;
+  const inside = enter(path, schema);
 
   const s = schema;
   if ("example" in s && s.example !== undefined) return s.example;
@@ -65,11 +71,15 @@ export function sampleFromSchema(
   if ("const" in s) return s.const;
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
 
-  // Composition keywords: sample the first branch.
+  // Composition keywords: sample the first branch that has a sample.
   for (const key of ["allOf", "oneOf", "anyOf"] as const) {
     const branch = s[key];
     if (Array.isArray(branch) && branch.length > 0) {
-      return sampleFromSchema(branch[0] as JsonSchema, options);
+      for (const option of branch as JsonSchema[]) {
+        const value = sampleFromSchema(option, options, inside);
+        if (value !== undefined) return value;
+      }
+      return undefined;
     }
   }
 
@@ -83,13 +93,16 @@ export function sampleFromSchema(
       );
       for (const [key, propSchema] of Object.entries(properties)) {
         if (!options.includeOptional && !required.has(key)) continue;
-        out[key] = sampleFromSchema(propSchema, options);
+        const value = sampleFromSchema(propSchema, options, inside);
+        if (value !== undefined) out[key] = value;
       }
       return out;
     }
     case "array": {
       const items = s.items as JsonSchema | undefined;
-      return items === undefined ? [] : [sampleFromSchema(items, options)];
+      if (items === undefined) return [];
+      const item = sampleFromSchema(items, options, inside);
+      return item === undefined ? [] : [item];
     }
     case "integer":
     case "number":
@@ -117,7 +130,9 @@ export function sampleToolInput(
   const args: Record<string, unknown> = {};
   for (const param of candidate.parameters) {
     if (!param.required) continue;
-    args[param.name] = sampleFromSchema(param.schema, { includeOptional: false });
+    args[param.name] = sampleFromSchema(param.schema, {
+      includeOptional: false,
+    });
   }
   return args;
 }

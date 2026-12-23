@@ -36,6 +36,8 @@ export {
   uniqueName,
 } from "./ir.js";
 
+export { stringifySchema } from "./schema.js";
+
 // Parsers (factories returning a Source).
 export { openApiSource, OpenApiValidationError } from "./parsers/openapi.js";
 export type { OpenApiInput } from "./parsers/openapi.js";

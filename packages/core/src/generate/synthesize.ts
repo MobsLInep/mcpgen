@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import type { ParameterCandidate, ToolCandidate } from "../ir.js";
+import { stringifySchema } from "../schema.js";
 import type { LlmClient, LlmMessage } from "./llm.js";
 import { extractJson } from "./plan.js";
 import type { PlannedTool } from "./plan.js";
@@ -116,9 +117,7 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
     lines.push('    path: "",');
     lines.push("    body: {");
     lines.push(
-      `      query: ${JSON.stringify(
-        `${op.operation} { ${op.field} }`,
-      )},`,
+      `      query: ${JSON.stringify(`${op.operation} { ${op.field} }`)},`,
     );
     lines.push(`      variables: { ${varEntries} },`);
     lines.push("    },");
@@ -127,7 +126,7 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
 
   lines.push("  return {");
   lines.push(
-    "    content: [{ type: \"text\", text: JSON.stringify(res.data, null, 2) }],",
+    '    content: [{ type: "text", text: JSON.stringify(res.data, null, 2) }],',
   );
   lines.push("    isError: res.status >= 400,");
   lines.push("  };");
@@ -179,7 +178,7 @@ function synthUserMessage(
     "Parameters (name, location, required, JSON Schema):",
     ...candidate.parameters.map(
       (p) =>
-        `- ${p.name} [${p.location}] ${p.required ? "required" : "optional"}: ${JSON.stringify(
+        `- ${p.name} [${p.location}] ${p.required ? "required" : "optional"}: ${stringifySchema(
           p.schema,
         )}`,
     ),
