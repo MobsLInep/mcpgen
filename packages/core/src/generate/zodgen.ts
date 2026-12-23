@@ -13,6 +13,7 @@ import {
   type SchemaPath,
   enter,
   isFileSchema,
+  mergeAllOf,
   scalarEnum,
 } from "../schema.js";
 
@@ -99,10 +100,11 @@ export function jsonSchemaToZod(
 
 /** Convert an object schema to a `z.object({...})` (or `z.record`) expression. */
 function objectSchemaToZod(
-  schema: JsonSchemaObject,
+  declared: JsonSchemaObject,
   inside: SchemaPath,
   options: ZodOptions,
 ): string {
+  const schema = mergeAllOf(declared) ?? declared;
   const properties = schema.properties as
     | Record<string, JsonSchema>
     | undefined;

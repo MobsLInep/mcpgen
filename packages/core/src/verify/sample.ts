@@ -26,6 +26,7 @@ import {
   fitsSchema,
   isFileSchema,
   isPlainObject,
+  mergeAllOf,
   primaryType,
   scalarEnum,
 } from "../schema.js";
@@ -88,6 +89,10 @@ export function sampleFromSchema(
     if (value !== undefined && fitsSchema(value, s)) return value;
   }
 
+  const merged = Array.isArray(s.allOf) ? mergeAllOf(s) : undefined;
+  if (merged && Object.keys(merged.properties as object).length > 0) {
+    return sampleFromSchema(merged, options, inside);
+  }
   if (Array.isArray(s.allOf) && s.allOf.length > 0) {
     // Every branch applies, so combine them (with the schema's own properties).
     const { allOf, ...own } = s;

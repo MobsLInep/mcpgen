@@ -107,6 +107,7 @@ export function fitsSchema(
       return (
         required.every((key) => value[key as string] !== undefined) &&
         (schema.additionalProperties !== false ||
+          Array.isArray(allOf) ||
           Object.keys(value).every((key) => key in properties)) &&
         Object.entries(properties).every(
           ([key, inner]) => value[key] === undefined || fits(value[key], inner),
@@ -143,13 +144,48 @@ export function isFileSchema(schema: unknown): boolean {
   );
 }
 
+/**
+ * An object schema with its `allOf` branches folded in, or `undefined` when a
+ * branch is not a plain object. `additionalProperties: false` is dropped in the
+ * process: next to `allOf` it would forbid the fields of the other branches,
+ * which no spec means.
+ */
+export function mergeAllOf(
+  schema: JsonSchemaObject,
+  path: SchemaPath = EMPTY_PATH,
+): JsonSchemaObject | undefined {
+  const { allOf, additionalProperties, ...own } = schema;
+  const type = primaryType(own);
+  if (type !== undefined && type !== "object") return undefined;
+  if (own.oneOf || own.anyOf || own.enum) return undefined;
+  if (!Array.isArray(allOf)) return schema;
+
+  const inside = enter(path, schema);
+  const properties: Record<string, unknown> = {};
+  const required = new Set<unknown>();
+  for (const part of [...(allOf as JsonSchema[]), own]) {
+    if (typeof part === "boolean" || inside.has(part)) continue;
+    const merged = mergeAllOf(part, inside);
+    if (!merged) return undefined;
+    Object.assign(properties, merged.properties);
+    if (Array.isArray(merged.required)) {
+      merged.required.forEach((name) => required.add(name));
+    }
+  }
+  return {
+    ...own,
+    type: "object",
+    properties,
+    required: [...required],
+    ...(additionalProperties ? { additionalProperties } : {}),
+  };
+}
+
 /** The properties of an object schema, including those from `allOf`. */
 export function allProperties(schema: unknown): Record<string, unknown> {
   if (typeof schema !== "object" || schema === null) return {};
-  const { properties, allOf } = schema as JsonSchemaObject;
-  return Object.assign(
-    {},
-    ...(Array.isArray(allOf) ? allOf.map(allProperties) : []),
-    properties,
-  ) as Record<string, unknown>;
+  const object = schema as JsonSchemaObject;
+  return (
+    ((mergeAllOf(object) ?? object).properties as Record<string, unknown>) ?? {}
+  );
 }
