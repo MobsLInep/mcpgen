@@ -6,6 +6,8 @@
  * raw tool input is never spliced into a URL unescaped (OWASP secure-MCP
  * practice).
  */
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import type { Config, AuthScheme } from "./config.js";
 import type {
   FileInput,
@@ -241,6 +243,33 @@ function encodeBody(spec: HttpRequestSpec): {
   return { data: readFileInput(body).bytes, contentType };
 }
 
+/** Send a request that `fetch` refuses, such as a GET with a body. */
+function sendWithoutFetch(
+  url: string,
+  method: string,
+  headers: Headers,
+  data: string | Buffer,
+): Promise<{ status: number; text: string }> {
+  const send = url.startsWith("https:") ? httpsRequest : httpRequest;
+  headers.set("Content-Length", String(Buffer.byteLength(data)));
+  return new Promise((resolve, reject) => {
+    const options = { method, headers: Object.fromEntries(headers) };
+    const req = send(url, options, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () =>
+        resolve({
+          status: res.statusCode ?? 0,
+          text: Buffer.concat(chunks).toString(),
+        }),
+      );
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
+}
+
 /** Create an {@link HttpClient} bound to the given configuration. */
 export function createHttpClient(config: Config): HttpClient {
   return {
@@ -276,15 +305,27 @@ export function createHttpClient(config: Config): HttpClient {
       );
       const url = `${config.baseUrl}${path}${buildQuery(query, spec.layouts?.query)}`;
 
-      const init: RequestInit = { method: spec.method, headers };
+      let body: string | Buffer | undefined;
       if (spec.body !== undefined) {
         const { data, contentType } = encodeBody(spec);
         headers.set("Content-Type", contentType);
-        init.body = data;
+        body = data;
       }
 
-      const res = await fetch(url, init);
-      const text = await res.text();
+      let status: number;
+      let text: string;
+      if (body !== undefined && ["GET", "HEAD"].includes(spec.method)) {
+        ({ status, text } = await sendWithoutFetch(
+          url,
+          spec.method,
+          headers,
+          body,
+        ));
+      } else {
+        const res = await fetch(url, { method: spec.method, headers, body });
+        status = res.status;
+        text = await res.text();
+      }
       let data: unknown = text;
       if (text) {
         try {
@@ -293,7 +334,7 @@ export function createHttpClient(config: Config): HttpClient {
           data = text;
         }
       }
-      return { status: res.status, data };
+      return { status, data };
     },
   };
 }
