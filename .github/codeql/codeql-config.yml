@@ -1,0 +1,8 @@
+name: mcpgen CodeQL config
+# The security-extended suite adds the higher-signal injection / secret-handling
+# queries on top of the default set.
+queries:
+  - uses: security-extended
+# Sample apps that the code parser reads in tests. They never run.
+paths-ignore:
+  - packages/core/test/fixtures

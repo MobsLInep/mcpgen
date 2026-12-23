@@ -1,6 +1,6 @@
 {
   "name": "@mcpgen/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "mcpgen generation engine (pure library).",
   "type": "module",
   "license": "MIT",
@@ -39,6 +39,6 @@
     "graphql": "^17.0.1",
     "ts-morph": "^28.0.0",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

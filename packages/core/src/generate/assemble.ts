@@ -6,15 +6,16 @@
  * relative path → file contents. No I/O happens here — writing to disk is a
  * separate concern (see `engine.ts`) so assembly stays pure and testable.
  */
-import { renderTemplate } from "@mcpgen/templates";
+import { escapeFor, rawCode, renderTemplate } from "@mcpgen/templates";
 import type { AuthRequirement, ParseResult, ToolCandidate } from "../ir.js";
 import { sanitizeToolName } from "../ir.js";
+import { type BaseUrl, resolveBaseUrl } from "./base-url.js";
 import type { Plan, PlannedTool } from "./plan.js";
 import type { ToolCode } from "./synthesize.js";
 
 /** Pinned dependency versions for generated projects. */
 const SDK_VERSION = "^1.21.0";
-const ZOD_VERSION = "^3.25.0";
+const ZOD_VERSION = "^4.6.6";
 const EXPRESS_VERSION = "^5.1.0";
 
 /** Auth handling requested at the CLI. */
@@ -37,6 +38,8 @@ export interface GeneratedProject {
   readonly toolCount: number;
   /** Whether any tool fell back to deterministic synthesis. */
   readonly usedFallback: boolean;
+  /** What the user has to do before the server can work. */
+  readonly warnings: readonly string[];
   /**
    * The plan this project was assembled from. Carried on the result so the
    * verification loop can derive expected tool names + smoke inputs without
@@ -48,10 +51,10 @@ export interface GeneratedProject {
 /** A credential scheme emitted into the generated `config.ts`. */
 interface AuthScheme {
   kind: "apiKey" | "bearer" | "basic";
-  in?: "header" | "query";
+  in?: "header" | "query" | "cookie";
   name?: string;
   envVar: string;
-  /** Human note for docs (not emitted into config). */
+  /** Note for docs. Holds spec text: escape it for the file it goes into. */
   note: string;
 }
 
@@ -66,13 +69,13 @@ function schemeFromRequirement(req: AuthRequirement): AuthScheme | undefined {
   switch (req.scheme) {
     case "apiKey": {
       const name = req.name ?? "X-API-Key";
-      const location = req.location === "query" ? "query" : "header";
+      const location = req.location ?? "header";
       return {
         kind: "apiKey",
         in: location,
         name,
         envVar: envVarFromName(name),
-        note: `API key sent as the \`${name}\` ${location}.`,
+        note: `API key sent as the "${name}" ${location}.`,
       };
     }
     case "http":
@@ -80,7 +83,7 @@ function schemeFromRequirement(req: AuthRequirement): AuthScheme | undefined {
         return {
           kind: "basic",
           envVar: "MCPGEN_BASIC_AUTH",
-          note: "HTTP Basic credentials (base64 of `user:pass`).",
+          note: "HTTP Basic credentials (base64 of user:pass).",
         };
       }
       return {
@@ -134,17 +137,15 @@ function deriveAuthSchemes(
       in: "header",
       name: "X-API-Key",
       envVar: "MCPGEN_API_KEY",
-      note: "API key sent as the `X-API-Key` header.",
+      note: 'API key sent as the "X-API-Key" header.',
     });
   }
 
   return [...schemes.values()];
 }
 
-/** A JS-string literal that is safe to embed in generated source. */
-function literal(value: string): string {
-  return JSON.stringify(value);
-}
+/** A TypeScript string literal that is safe to embed in generated source. */
+const literal = (value: string): string => escapeFor("ts", value);
 
 /** A safe, unique TS import alias for a tool. */
 function importAlias(index: number): string {
@@ -163,11 +164,10 @@ function renderToolFile(
       : `${candidate.operation.operation}:${candidate.operation.field}`;
   return renderTemplate("tool.ts.tmpl", {
     TOOL_NAME: planned.toolName,
-    TOOL_NAME_LITERAL: literal(planned.toolName),
-    TOOL_TITLE_LITERAL: literal(planned.title),
-    TOOL_DESCRIPTION_LITERAL: literal(planned.description),
-    INPUT_SHAPE: code.inputShape,
-    HANDLER_BODY: code.handlerBody,
+    TOOL_TITLE: planned.title,
+    TOOL_DESCRIPTION: planned.description,
+    INPUT_SHAPE: rawCode(code.inputShape),
+    HANDLER_BODY: rawCode(code.handlerBody),
     PROVENANCE: op,
   });
 }
@@ -182,9 +182,11 @@ export function assembleProject(
 ): GeneratedProject {
   const files = new Map<string, string>();
   const serverName = plan.serverName || "mcp-server";
-  const packageName = sanitizeToolName(serverName).toLowerCase() || "mcp-server";
+  const packageName =
+    sanitizeToolName(serverName).toLowerCase() || "mcp-server";
   const version = result.metadata.version ?? "0.1.0";
-  const baseUrl = result.metadata.servers?.[0] ?? "";
+  const base = resolveBaseUrl(result.metadata.servers);
+  const baseUrl = base.url ?? "";
   const schemes = deriveAuthSchemes(result, options.auth);
 
   // The http transport gets remote-hardening scaffolding; OAuth discovery is
@@ -216,8 +218,8 @@ export function assembleProject(
   files.set(
     "src/tools/index.ts",
     renderTemplate("tools-index.ts.tmpl", {
-      TOOL_IMPORTS: importLines.join("\n"),
-      TOOL_ARRAY: arrayLines.join("\n"),
+      TOOL_IMPORTS: rawCode(importLines.join("\n")),
+      TOOL_ARRAY: rawCode(arrayLines.join("\n")),
     }),
   );
 
@@ -227,7 +229,7 @@ export function assembleProject(
   files.set(
     "src/config.ts",
     renderTemplate("config.ts.tmpl", {
-      AUTH_SCHEMES: authSchemesLiteral(schemes),
+      AUTH_SCHEMES: rawCode(authSchemesLiteral(schemes)),
       DEFAULT_TRANSPORT: options.transport,
       API_BASE_URL: baseUrl,
     }),
@@ -237,7 +239,7 @@ export function assembleProject(
     renderTemplate("server.ts.tmpl", {
       SERVER_NAME: packageName,
       SERVER_VERSION: version,
-      WELL_KNOWN_SECTION: wellKnownSection(wantsOAuth),
+      WELL_KNOWN_SECTION: rawCode(wellKnownSection(wantsOAuth)),
     }),
   );
 
@@ -271,7 +273,7 @@ export function assembleProject(
     "render.yaml",
     renderTemplate("render.yaml.tmpl", {
       PACKAGE_NAME: packageName,
-      RENDER_SECRET_ENV: renderSecretEnv(schemes),
+      RENDER_SECRET_ENV: rawCode(renderSecretEnv(schemes)),
     }),
   );
   files.set("railway.json", renderTemplate("railway.json.tmpl", {}));
@@ -281,7 +283,7 @@ export function assembleProject(
       SERVER_NAME: packageName,
       API_BASE_URL: baseUrl,
       DEFAULT_TRANSPORT: options.transport,
-      ENV_VARS: envVarsDoc(schemes),
+      ENV_VARS: rawCode(envVarsDoc(schemes)),
     }),
   );
   files.set(
@@ -291,18 +293,20 @@ export function assembleProject(
       PACKAGE_NAME: packageName,
       DESCRIPTION: plan.serverDescription,
       SOURCE_KIND: result.metadata.kind,
-      API_BASE_URL: baseUrl,
-      TOOL_LIST: toolListDoc(plan),
-      CONNECT_SECTION: connectSectionDoc(packageName, options.transport, schemes),
-      DEPLOY_SECTION: deploySectionDoc(packageName, wantsOAuth),
+      BASE_URL_NOTE: rawCode(baseUrlNote(base)),
+      TOOL_LIST: rawCode(toolListDoc(plan)),
+      CONNECT_SECTION: rawCode(
+        connectSectionDoc(packageName, options.transport, schemes, base),
+      ),
+      DEPLOY_SECTION: rawCode(deploySectionDoc(packageName, wantsOAuth)),
     }),
   );
   files.set(
     "SECURITY.md",
     renderTemplate("SECURITY.md.tmpl", {
       SERVER_NAME: packageName,
-      REVIEW_LIST: reviewListDoc(plan, candidatesByName, usedFallback),
-      AUTH_NOTES: authNotesDoc(schemes),
+      REVIEW_LIST: rawCode(reviewListDoc(plan, candidatesByName, usedFallback)),
+      AUTH_NOTES: rawCode(authNotesDoc(schemes)),
     }),
   );
 
@@ -311,8 +315,16 @@ export function assembleProject(
     serverName: packageName,
     toolCount: plan.tools.length,
     usedFallback,
+    warnings: base.url === undefined ? [base.warning] : [],
     plan,
   };
+}
+
+/** Render the README's note on the base URL (inside a table cell). */
+function baseUrlNote(base: BaseUrl): string {
+  return base.url === undefined
+    ? `**Required.** ${escapeFor("md", base.warning)}`
+    : `Upstream API base URL (default ${escapeFor("mdcell", base.url)}).`;
 }
 
 /** Emit the `AuthScheme[]` literal for `config.ts` (config fields only). */
@@ -332,13 +344,18 @@ function envVarsDoc(schemes: AuthScheme[]): string {
   if (schemes.length === 0) {
     return "# (the source declares no authentication)";
   }
-  return schemes.map((s) => `# ${s.note}\n${s.envVar}=`).join("\n");
+  return schemes
+    .map((s) => `# ${escapeFor("comment", s.note)}\n${s.envVar}=`)
+    .join("\n");
 }
 
 /** Render the README tool list. */
 function toolListDoc(plan: Plan): string {
   return plan.tools
-    .map((t) => `- **${t.toolName}** — ${t.description}`)
+    .map(
+      (t) =>
+        `- **${escapeFor("md", t.toolName)}** — ${escapeFor("md", t.description)}`,
+    )
     .join("\n");
 }
 
@@ -352,9 +369,11 @@ function connectSectionDoc(
   packageName: string,
   transport: "stdio" | "http",
   schemes: AuthScheme[],
+  base: BaseUrl,
 ): string {
   const serverPath = `/ABSOLUTE/PATH/TO/${packageName}/dist/server.js`;
   const env: Record<string, string> = {};
+  if (base.url === undefined) env.MCPGEN_API_BASE_URL = "<full-api-url>";
   for (const scheme of schemes) env[scheme.envVar] = "<your-credential>";
 
   // The server entry under each of the three clients' config keys.
@@ -462,7 +481,7 @@ function deploySectionDoc(packageName: string, wantsOAuth: boolean): string {
     "```bash",
     `docker build -t ${packageName} .`,
     `docker run -p 3000:3000 --env-file .env ${packageName}`,
-    "# now: curl http://localhost:3000/healthz  →  {\"status\":\"ok\",...}",
+    '# now: curl http://localhost:3000/healthz  →  {"status":"ok",...}',
     "```",
     "",
     "### Docker Compose (local)",
@@ -525,7 +544,7 @@ function reviewListDoc(
         ? `${candidate.operation.method} ${candidate.operation.path}`
         : `${candidate.operation.operation}:${candidate.operation.field}`
       : "unknown";
-    return `- \`${t.toolName}\` → \`${op}\`: confirm the handler maps inputs to the intended upstream call and exposes no more than required.`;
+    return `- ${escapeFor("mdcode", t.toolName)} → ${escapeFor("mdcode", op)}: confirm the handler maps inputs to the intended upstream call and exposes no more than required.`;
   });
   if (usedFallback) {
     lines.push(
@@ -543,6 +562,6 @@ function authNotesDoc(schemes: AuthScheme[]): string {
   return [
     "The following credentials are read from the environment and attached to every upstream request:",
     "",
-    ...schemes.map((s) => `- \`${s.envVar}\` — ${s.note}`),
+    ...schemes.map((s) => `- \`${s.envVar}\` — ${escapeFor("md", s.note)}`),
   ].join("\n");
 }

@@ -64,6 +64,8 @@ export interface SummaryData {
         readonly repairs: number;
       }
     | "skipped";
+  /** What the user has to do before the server can work. */
+  readonly warnings?: readonly string[];
 }
 
 /** The summary as individual rows (no surrounding box). */
@@ -87,6 +89,9 @@ export function summaryRows(data: SummaryData): string[] {
     rows.push(
       `${pc.yellow("●")} some tools used deterministic fallback — review SECURITY.md`,
     );
+  }
+  for (const warning of data.warnings ?? []) {
+    rows.push(`${pc.yellow("●")} ${warning}`);
   }
   return rows;
 }
@@ -142,6 +147,11 @@ export function friendlyError(error: unknown): FriendlyError {
       return {
         message: `the OpenAPI spec is invalid: ${message}`,
         fix: "validate it (e.g. https://editor.swagger.io) and fix the reported path, then retry.",
+      };
+    case "NoOperationsError":
+      return {
+        message,
+        fix: "mcpgen makes one tool per endpoint, and this source has none. Check that the spec has entries under `paths`. Run `mcpgen inspect <source>` to see what was parsed.",
       };
     case "MissingApiKeyError":
       return {

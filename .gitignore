@@ -28,6 +28,9 @@ pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Real-API benchmark (downloaded specs, generated servers, logs)
+.bench/
+
 # Environment (keep .env.example committed)
 .env
 .env.local

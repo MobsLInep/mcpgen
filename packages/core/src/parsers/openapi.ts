@@ -10,16 +10,20 @@ import { dereference, validate } from "@readme/openapi-parser";
 import { parse as parseYaml } from "yaml";
 import {
   type AuthRequirement,
+  type FieldEncoding,
   type HttpMethod,
   type JsonSchema,
-  type JsonSchemaObject,
   type ParameterCandidate,
   type ParameterLocation,
+  type ParameterStyle,
   type ParseResult,
   type Source,
   type SourceMetadata,
   type ToolCandidate,
+  argumentsSchema,
+  parameterLayout,
   sanitizeToolName,
+  separateArgNames,
   uniqueName,
 } from "../ir.js";
 
@@ -59,10 +63,14 @@ interface OpenApiDoc {
   openapi?: string;
   swagger?: string;
   info?: { title?: string; version?: string; description?: string };
-  servers?: Array<{ url?: string }>;
+  servers?: Server[];
   paths?: Record<string, PathItem | undefined>;
   security?: SecurityRequirement[];
   components?: { securitySchemes?: Record<string, SecurityScheme | undefined> };
+}
+interface Server {
+  url?: string;
+  variables?: Record<string, { default?: string } | undefined>;
 }
 interface PathItem {
   parameters?: Parameter[];
@@ -83,11 +91,18 @@ interface Parameter {
   required?: boolean;
   description?: string;
   schema?: JsonSchema;
+  style?: string;
+  explode?: boolean;
+  content?: Record<string, MediaType | undefined>;
+}
+interface MediaType {
+  schema?: JsonSchema;
+  encoding?: Record<string, FieldEncoding>;
 }
 interface RequestBody {
   required?: boolean;
   description?: string;
-  content?: Record<string, { schema?: JsonSchema } | undefined>;
+  content?: Record<string, MediaType | undefined>;
 }
 interface ResponseObject {
   description?: string;
@@ -118,6 +133,79 @@ function schemaFromContent(
     if (value?.schema) return value.schema;
   }
   return undefined;
+}
+
+const STYLES: ReadonlySet<string> = new Set<ParameterStyle>([
+  "form",
+  "simple",
+  "label",
+  "matrix",
+  "spaceDelimited",
+  "pipeDelimited",
+  "deepObject",
+]);
+
+/** How a parameter is written, keeping only what differs from the defaults. */
+function layoutOf(
+  p: Parameter,
+  location: ParameterLocation,
+): Pick<ParameterCandidate, "style" | "explode" | "contentType"> {
+  const contentType = p.schema ? undefined : Object.keys(p.content ?? {})[0];
+  if (contentType) return { contentType };
+  const defaults = parameterLayout({ location });
+  const style = STYLES.has(p.style ?? "")
+    ? (p.style as ParameterStyle)
+    : defaults.style;
+  return {
+    ...(style === defaults.style ? {} : { style }),
+    ...(p.explode === undefined || p.explode === (style === "form")
+      ? {}
+      : { explode: p.explode }),
+  };
+}
+
+/** Body formats in order of preference; anything else comes after them. */
+const BODY_FORMATS = [
+  /^application\/json\b/i,
+  /[/+]json\b/i,
+  /^multipart\/form-data\b/i,
+  /^application\/x-www-form-urlencoded\b/i,
+];
+
+/** The format to send a request body in, and the schema of its argument. */
+function chooseBody(
+  content: Record<string, MediaType | undefined> | undefined,
+): (MediaType & { contentType: string; schema: JsonSchema }) | undefined {
+  const rank = (type: string): number => {
+    const index = BODY_FORMATS.findIndex((format) => format.test(type));
+    return index === -1 ? BODY_FORMATS.length : index;
+  };
+  const [best] = Object.entries(content ?? {}).sort(
+    ([a, mediaA], [b, mediaB]) =>
+      // A format without a schema says too little to be useful.
+      Number(!mediaA?.schema) - Number(!mediaB?.schema) || rank(a) - rank(b),
+  );
+  if (!best) return undefined;
+  const [contentType, media] = best;
+  const schema = media?.schema ?? {};
+  if (rank(contentType) < BODY_FORMATS.length || contentType.includes("*")) {
+    return { ...media, contentType, schema };
+  }
+  // Other formats (text, XML, images) are sent exactly as given, so the
+  // argument is text or a file, whatever structure the schema describes.
+  const isText =
+    /^(text\/|[^/]+\/([^;]+\+)?(xml|yaml|x-yaml|javascript)\b)/i.test(
+      contentType,
+    );
+  return {
+    contentType,
+    schema:
+      typeof schema === "object" && schema.type === "string"
+        ? schema
+        : isText
+          ? { type: "string", description: `The body as ${contentType}` }
+          : { type: "string", format: "binary" },
+  };
 }
 
 /** Choose the success response schema (2xx, else `default`). */
@@ -174,26 +262,6 @@ function resolveAuth(
   return out;
 }
 
-/** Build the combined input JSON Schema from parameters + request body. */
-function buildInputSchema(
-  params: ParameterCandidate[],
-  body: { schema: JsonSchema; required: boolean } | undefined,
-): JsonSchema {
-  const properties: JsonSchemaObject = {};
-  const required: string[] = [];
-  for (const p of params) {
-    properties[p.name] = p.schema;
-    if (p.required) required.push(p.name);
-  }
-  if (body) {
-    properties.body = body.schema;
-    if (body.required) required.push("body");
-  }
-  const schema: JsonSchemaObject = { type: "object", properties };
-  if (required.length > 0) schema.required = required;
-  return schema;
-}
-
 function buildTool(
   method: HttpMethod,
   path: string,
@@ -209,34 +277,40 @@ function buildTool(
   for (const p of [...pathParams, ...(op.parameters ?? [])]) {
     if (p.name) mergedParams.set(`${p.in ?? "query"}:${p.name}`, p);
   }
-  const parameters: ParameterCandidate[] = [...mergedParams.values()].map(
-    (p) => ({
+  const declared: ParameterCandidate[] = [...mergedParams.values()].map((p) => {
+    const location = mapLocation(p.in);
+    return {
       name: p.name as string,
-      location: mapLocation(p.in),
-      required: p.required ?? p.in === "path",
-      schema: p.schema ?? {},
+      location,
+      // A path cannot be built without its parameters, whatever the spec says.
+      required: location === "path" || (p.required ?? false),
+      schema: p.schema ?? Object.values(p.content ?? {})[0]?.schema ?? {},
+      ...layoutOf(p, location),
       ...(p.description ? { description: p.description } : {}),
-    }),
-  );
+    };
+  });
 
-  const bodySchema = schemaFromContent(op.requestBody?.content);
-  const body = bodySchema
-    ? { schema: bodySchema, required: op.requestBody?.required ?? false }
-    : undefined;
-  if (op.requestBody && !bodySchema) {
-    warnings.push("request body present but no JSON schema found");
+  const body = chooseBody(op.requestBody?.content);
+  if (op.requestBody && !body) {
+    warnings.push("request body present but no media type declared");
   }
   if (body) {
-    parameters.push({
+    declared.push({
       name: "body",
       location: "body",
-      required: body.required,
+      required: op.requestBody?.required ?? false,
       schema: body.schema,
+      ...(/^application\/json$/i.test(body.contentType)
+        ? {}
+        : { contentType: body.contentType }),
+      ...(body.encoding ? { encoding: body.encoding } : {}),
       ...(op.requestBody?.description
         ? { description: op.requestBody.description }
         : {}),
     });
   }
+
+  const parameters = separateArgNames(declared);
 
   const outputSchema = successResponseSchema(op.responses);
 
@@ -258,10 +332,7 @@ function buildTool(
     description,
     operation: { protocol: "http", method, path },
     parameters,
-    inputSchema: buildInputSchema(
-      parameters.filter((p) => p.location !== "body"),
-      body,
-    ),
+    inputSchema: argumentsSchema(parameters),
     ...(outputSchema ? { outputSchema } : {}),
     auth,
     confidence,
@@ -272,6 +343,14 @@ function buildTool(
     },
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/** A server's URL with its `{variables}` set to their defaults. */
+function serverUrl({ url, variables }: Server): string | undefined {
+  return url?.replace(
+    /\{([^{}]+)\}/g,
+    (slot, name: string) => variables?.[name]?.default ?? slot,
+  );
 }
 
 /** Coerce the various input shapes into something the parser library accepts. */
@@ -340,7 +419,7 @@ export function openApiSource(input: OpenApiInput): Source {
         ...(doc.servers && doc.servers.length > 0
           ? {
               servers: doc.servers
-                .map((s) => s.url)
+                .map(serverUrl)
                 .filter((u): u is string => Boolean(u)),
             }
           : {}),

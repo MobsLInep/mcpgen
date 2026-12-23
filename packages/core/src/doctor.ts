@@ -74,7 +74,7 @@ export const defaultDockerProbe: DockerProbe = () =>
 
 /** Parse the major version out of a `process.version`-style string. */
 function nodeMajor(version: string): number | undefined {
-  const match = /v?(\d+)\./.exec(version);
+  const match = /^v?(\d{1,9})\./.exec(version);
   return match ? Number.parseInt(match[1]!, 10) : undefined;
 }
 

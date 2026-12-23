@@ -30,6 +30,7 @@ import {
   type SourceMetadata,
   type ToolCandidate,
   sanitizeToolName,
+  argumentsSchema,
   uniqueName,
 } from "../ir.js";
 
@@ -120,18 +121,6 @@ function argToParameter(arg: GraphQLArgument): ParameterCandidate {
   };
 }
 
-function buildInputSchema(params: ParameterCandidate[]): JsonSchema {
-  const properties: JsonSchemaObject = {};
-  const required: string[] = [];
-  for (const p of params) {
-    properties[p.name] = p.schema;
-    if (p.required) required.push(p.name);
-  }
-  const schema: JsonSchemaObject = { type: "object", properties };
-  if (required.length > 0) schema.required = required;
-  return schema;
-}
-
 function buildTool(
   operation: "query" | "mutation",
   field: GraphQLField<unknown, unknown>,
@@ -146,7 +135,7 @@ function buildTool(
       `${operation === "query" ? "Query" : "Mutation"} ${field.name}`,
     operation: { protocol: "graphql", operation, field: field.name },
     parameters,
-    inputSchema: buildInputSchema(parameters),
+    inputSchema: argumentsSchema(parameters),
     outputSchema: typeToJsonSchema(field.type),
     auth: [],
     // Structured and unambiguous, but slightly below OpenAPI since GraphQL

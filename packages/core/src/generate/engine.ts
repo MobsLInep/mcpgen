@@ -16,7 +16,7 @@ import type { AuthMode, GeneratedProject } from "./assemble.js";
 import { assembleProject } from "./assemble.js";
 import type { LlmClient } from "./llm.js";
 import type { Plan } from "./plan.js";
-import { runPlan } from "./plan.js";
+import { RESERVED_TOOL_NAMES, runPlan } from "./plan.js";
 import { synthesizeTool } from "./synthesize.js";
 
 export type { GeneratedProject, AuthMode } from "./assemble.js";
@@ -31,9 +31,17 @@ export interface GenerateOptions {
   readonly auth?: AuthMode;
 }
 
+/** Thrown when a source has nothing to turn into a tool. */
+export class NoOperationsError extends Error {
+  constructor(source: string) {
+    super(`No operations found in "${source}"`);
+    this.name = "NoOperationsError";
+  }
+}
+
 /** Build a deterministic plan from the IR (no LLM). */
 export function fallbackPlan(result: ParseResult): Plan {
-  const used = new Set<string>();
+  const used = new Set(RESERVED_TOOL_NAMES);
   const tools = result.tools.map((candidate) => ({
     sourceName: candidate.name,
     toolName: uniqueName(sanitizeToolName(candidate.name), used),
@@ -67,6 +75,11 @@ export async function generateProject(
     toolCandidates: result.tools.length,
     withLlm: Boolean(options.client),
   });
+
+  if (result.tools.length === 0) {
+    const { title, location } = result.metadata;
+    throw new NoOperationsError(title ?? location ?? "the source");
+  }
 
   const candidatesByName = new Map<string, ToolCandidate>(
     result.tools.map((t) => [t.name, t]),

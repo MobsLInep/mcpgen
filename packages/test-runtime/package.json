@@ -1,0 +1,16 @@
+{
+  "name": "@mcpgen/test-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test only: the dependencies a generated server installs, so tests can build and start one offline.",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.21.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^20.14.0",
+    "express": "^5.1.0",
+    "typescript": "^5.6.0",
+    "zod": "^4.6.6"
+  }
+}

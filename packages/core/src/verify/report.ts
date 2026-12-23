@@ -83,7 +83,9 @@ export function renderReport(input: ReportInput): string {
   lines.push("| Stage | Result | Detail |");
   lines.push("| ----- | ------ | ------ |");
   for (const stage of input.stages) {
-    const detail = stage.detail.replace(/\|/g, "\\|").replace(/\n/g, " ");
+    const detail = stage.detail
+      .replace(/[\\|]/g, "\\$&")
+      .replace(/\s+/g, " ");
     lines.push(
       `| ${STAGE_TITLES[stage.stage]} | ${mark(stage.ok)} | ${detail} (${stage.durationMs}ms) |`,
     );

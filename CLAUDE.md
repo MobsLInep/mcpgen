@@ -70,7 +70,7 @@ These are intentional and should not be swapped without a deliberate decision:
 | Node                 | dev/CI need **22+** (`.nvmrc` pins 22; pnpm 11.8 requires Node ≥22.13); published CLI + generated servers target **20+**; web/api Docker images run **node:22-alpine**                  |
 | Containers           | **Docker** multi-stage (web → Next `standalone`); root **`docker-compose.yml`** for web+api local bring-up                                                                             |
 | Deploy targets       | Generated servers ship **Docker Compose + Fly + Render + Railway** configs; CLI publishes to **npm** as `mcpgenx` (name `mcpgen` was taken; bin stays `mcpgen`), web image to **GHCR** |
-| Docs site            | **Nextra 4** (Next.js 15 App Router) in `apps/docs`; MDX in `content/`. Pinned to **zod 4.3.x** in its subtree (theme incompatible with zod ≥ 4.4)                                     |
+| Docs site            | **Nextra 4** (Next.js 15 App Router) in `apps/docs`; MDX in `content/`. Theme **patched** (`patches/`) to work with zod ≥ 4.4                                         |
 
 Shared TS settings live in `tsconfig.base.json`; each package/app extends it.
 
@@ -297,6 +297,35 @@ auth,deploying}`), Connect to a client (Claude Desktop/Cursor/VS Code),
   checklist in `docs/launch.md`. The demo asset is a hand-written SVG terminal;
   replace it with a real asciinema GIF before posting (see `docs/launch.md`).
 
+- **0.1.1 — Works on real APIs (done).** An audit on 40 real specs found that text
+  from a spec could run as code, that 18 specs gave no working server, and that
+  verification accepted wrong requests. What to know when changing this code:
+  - **Templates.** Every slot names its context (`{{NAME:ts}}`), and
+    `packages/templates/src/escape.ts` escapes for it. `:code` slots take only
+    `rawCode()` values; adding one means updating `RAW_SLOTS` in
+    `adversarial.test.ts`. Never paste spec text into a string in `assemble.ts`
+    without `escapeFor`.
+  - **Schemas can be cyclic** after dereferencing. Walk them with the path helpers
+    in `packages/core/src/schema.ts`, and print them with `stringifySchema`.
+  - **Arguments** are read with `argKey(param)`, not `param.name`: names that occur
+    in two places become `id__path` and `id__query`.
+  - **Requests.** The IR carries `style`, `explode`, `contentType` and `encoding`.
+    `http.ts.tmpl` writes the request, and `verify/expected-request.ts` works out
+    the same request independently. Do not share code between the two: a shared
+    mistake would pass verification.
+  - **Tests** build and start real servers offline through
+    `packages/core/test/helpers/` and the private `packages/test-runtime` package,
+    whose versions must match `package.json.tmpl`.
+  - **Benchmark.** `scripts/bench-real-apis.mjs` runs the CLI on the specs in
+    `bench/real-apis.json` (weekly in `bench.yml`). `docs/incidents.md` explains
+    every bug.
+
+- **Docs theme and zod (supersedes the zod pin in Phase 8).** The pinned zod 4.3.5
+  got a high-severity advisory. The Nextra subtree now uses the patched zod, and
+  `patches/nextra-theme-docs@4.6.1.patch` makes `children` optional in the theme's
+  `Layout` schema. After changing it, delete `apps/docs/.next` before building: the
+  Next cache keeps the old theme.
+
 > When starting a new phase, update this section and the locked-stack table if a
 > decision genuinely changes — don't let the docs drift from the code.
 
@@ -311,4 +340,5 @@ Phase 7 adds two more gates (also run in CI):
 ```bash
 pnpm test:coverage   # enforces engine + verify coverage thresholds
 pnpm security:lint   # OWASP secure-MCP audit over generated output + own source (needs a prior build)
+node scripts/bench-real-apis.mjs   # 40 real specs, about 3 minutes, needs network and a prior build
 ```

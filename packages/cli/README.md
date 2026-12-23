@@ -17,7 +17,7 @@ npx mcpgenx init
 ## Install globally
 
 ```bash
-npm install -g mcpgen
+npm install -g mcpgenx
 mcpgen --help
 ```
 

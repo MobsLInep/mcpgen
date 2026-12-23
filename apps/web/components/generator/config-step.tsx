@@ -86,7 +86,7 @@ export function ConfigStep({
 
       <Field
         label="Verify the generated server"
-        hint="Install, build, boot, and smoke-call every tool in a sandbox before you download. Slower, but proves it runs."
+        hint="Install, build, boot, and smoke-call every tool in a sandbox before you download. Slower, but it catches servers that do not work."
       >
         <Switch
           aria-label="Verify the generated server"

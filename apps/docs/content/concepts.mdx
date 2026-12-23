@@ -82,16 +82,17 @@ output. The same rules are encoded as an automated audit — see
 
 ## Verification & self-repair
 
-A generator you can't trust isn't worth much, so mcpgen **proves** each server
-runs instead of just producing it. The loop in `packages/core/src/verify/`
+A generator you can't trust isn't worth much, so mcpgen **runs** each server
+instead of just producing it. The loop in `packages/core/src/verify/`
 materializes the project into a temp dir and runs four stages:
 
 1. **install** dependencies;
 2. **build** with the project's own `tsc`;
 3. **boot** — spawn the stdio server and drive it with a real MCP client
    (`initialize` + `tools/list`), asserting the advertised tools match the plan;
-4. **smoke** — call every tool with an IR-sampled input against a **mocked
-   upstream**, asserting a well-formed MCP result.
+4. **smoke** — call every tool twice (required arguments only, then all of them)
+   against a **mocked upstream**, asserting a well-formed MCP result and a request
+   that matches the spec: method, path, query, headers, cookies and body.
 
 On the first failing stage, mcpgen sends the error plus the single offending file
 to Claude for a focused fix (`repair.ts`), applies the patch, and re-runs — up to

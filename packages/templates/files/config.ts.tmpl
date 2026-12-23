@@ -10,8 +10,8 @@
 export interface AuthScheme {
   readonly kind: "apiKey" | "bearer" | "basic" | "none";
   /** For apiKey schemes: where the value is placed. */
-  readonly in?: "header" | "query";
-  /** For apiKey schemes: the header/query parameter name. */
+  readonly in?: "header" | "query" | "cookie";
+  /** For apiKey schemes: the header, query parameter or cookie name. */
   readonly name?: string;
   /** Environment variable holding the secret. */
   readonly envVar: string;
@@ -56,21 +56,24 @@ function envList(value: string | undefined): string[] {
 }
 
 /** Auth schemes derived from the source spec at generation time. */
-const AUTH_SCHEMES: AuthScheme[] = {{AUTH_SCHEMES}};
+const AUTH_SCHEMES: AuthScheme[] = {{AUTH_SCHEMES:code}};
 
 function envTransport(): "stdio" | "http" {
-  const t = (process.env.MCPGEN_TRANSPORT ?? "{{DEFAULT_TRANSPORT}}").toLowerCase();
+  const t = (process.env.MCPGEN_TRANSPORT ?? {{DEFAULT_TRANSPORT:ts}}).toLowerCase();
   return t === "http" ? "http" : "stdio";
 }
 
 /** Load configuration from the environment. */
 export function loadConfig(): Config {
   const baseUrl =
-    process.env.MCPGEN_API_BASE_URL ?? "{{API_BASE_URL}}";
+    process.env.MCPGEN_API_BASE_URL || {{API_BASE_URL:ts}};
   if (!baseUrl) {
     throw new Error(
-      "No upstream base URL configured. Set MCPGEN_API_BASE_URL.",
+      "The API spec has no full server URL. Set MCPGEN_API_BASE_URL to the full URL of the API.",
     );
+  }
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    throw new Error("MCPGEN_API_BASE_URL must start with http:// or https://.");
   }
   const port = Number.parseInt(process.env.MCPGEN_HTTP_PORT ?? "3000", 10);
   const resolvedPort = Number.isFinite(port) ? port : 3000;

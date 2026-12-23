@@ -12,13 +12,40 @@
  * Sampling is fully deterministic (no randomness): the same schema always yields
  * the same value, which keeps verification runs reproducible.
  */
-import type { JsonSchema, JsonSchemaObject, ToolCandidate } from "../ir.js";
+import {
+  type JsonSchema,
+  type JsonSchemaObject,
+  type ParameterCandidate,
+  type ToolCandidate,
+  argKey,
+  carriesFiles,
+} from "../ir.js";
+import {
+  EMPTY_PATH,
+  type SchemaPath,
+  enter,
+  fitsSchema,
+  isFileSchema,
+  isPlainObject,
+  mergeAllOf,
+  primaryType,
+  scalarEnum,
+} from "../schema.js";
 
 /** Options that steer how a value is sampled. */
 export interface SampleOptions {
   /** Include optional object properties (default false — required only). */
   readonly includeOptional?: boolean;
+  /** Sample `format: binary` strings as named files with binary content. */
+  readonly files?: boolean;
 }
+
+/** Bytes that are not valid text, so a client that decodes them is caught. */
+const SAMPLE_FILE = {
+  filename: "example.bin",
+  content: Buffer.from([0, 255, 13, 10]).toString("base64"),
+  encoding: "base64",
+};
 
 /** A string sample tuned to common OpenAPI `format`s. */
 function sampleString(schema: JsonSchemaObject): string {
@@ -41,39 +68,56 @@ function sampleString(schema: JsonSchemaObject): string {
   }
 }
 
-/** First concrete `type` for a schema that may list several. */
-function primaryType(schema: JsonSchemaObject): string | undefined {
-  const t = schema.type;
-  if (Array.isArray(t)) return t.find((x) => x !== "null") as string | undefined;
-  return typeof t === "string" ? t : undefined;
-}
-
 /**
  * Synthesize a deterministic example value for a JSON Schema. Honors `example`,
- * `default`, `const`, and `enum` when present; otherwise derives a minimal value
- * from `type`. Unknown/empty schemas fall back to a short string.
+ * `default`, `const`, and `enum` when they fit the schema; otherwise derives a minimal value
+ * from `type`. Unknown/empty schemas fall back to a short string. Where a schema
+ * contains itself the sample stops: `undefined`, which leaves the property out.
  */
 export function sampleFromSchema(
   schema: JsonSchema,
   options: SampleOptions = {},
+  path: SchemaPath = EMPTY_PATH,
 ): unknown {
   if (typeof schema === "boolean") return schema ? {} : undefined;
+  if (path.has(schema)) return undefined;
+  const inside = enter(path, schema);
 
   const s = schema;
-  if ("example" in s && s.example !== undefined) return s.example;
-  if ("default" in s && s.default !== undefined) return s.default;
-  if ("const" in s) return s.const;
-  if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
-
-  // Composition keywords: sample the first branch.
-  for (const key of ["allOf", "oneOf", "anyOf"] as const) {
-    const branch = s[key];
-    if (Array.isArray(branch) && branch.length > 0) {
-      return sampleFromSchema(branch[0] as JsonSchema, options);
-    }
+  if (options.files && isFileSchema(s)) return { ...SAMPLE_FILE };
+  // Specs often carry examples of the wrong type, so only use one that fits.
+  for (const value of [s.example, s.default, s.const, scalarEnum(s)?.[0]]) {
+    if (value !== undefined && fitsSchema(value, s)) return value;
   }
 
-  const type = primaryType(s) ?? (s.properties ? "object" : undefined);
+  const merged = Array.isArray(s.allOf) ? mergeAllOf(s) : undefined;
+  if (merged && Object.keys(merged.properties as object).length > 0) {
+    return sampleFromSchema(merged, options, inside);
+  }
+  if (Array.isArray(s.allOf) && s.allOf.length > 0) {
+    // Every branch applies, so combine them (with the schema's own properties).
+    const { allOf, ...own } = s;
+    const parts = [
+      ...(allOf as JsonSchema[]),
+      ...(primaryType(own) ? [own] : []),
+    ]
+      .map((part) => sampleFromSchema(part, options, inside))
+      .filter((part) => part !== undefined);
+    return parts.length > 0 && parts.every(isPlainObject)
+      ? Object.assign({}, ...parts)
+      : parts[0];
+  }
+  for (const branches of [s.oneOf, s.anyOf]) {
+    if (!Array.isArray(branches) || branches.length === 0) continue;
+    // Either branch will do: take the first that has a sample.
+    for (const branch of branches as JsonSchema[]) {
+      const value = sampleFromSchema(branch, options, inside);
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  }
+
+  const type = primaryType(s);
   switch (type) {
     case "object": {
       const out: Record<string, unknown> = {};
@@ -83,13 +127,16 @@ export function sampleFromSchema(
       );
       for (const [key, propSchema] of Object.entries(properties)) {
         if (!options.includeOptional && !required.has(key)) continue;
-        out[key] = sampleFromSchema(propSchema, options);
+        const value = sampleFromSchema(propSchema, options, inside);
+        if (value !== undefined) out[key] = value;
       }
       return out;
     }
     case "array": {
       const items = s.items as JsonSchema | undefined;
-      return items === undefined ? [] : [sampleFromSchema(items, options)];
+      if (items === undefined) return [];
+      const item = sampleFromSchema(items, options, inside);
+      return item === undefined ? [] : [item];
     }
     case "integer":
     case "number":
@@ -105,19 +152,46 @@ export function sampleFromSchema(
   }
 }
 
+/** Which parameters {@link sampleToolInput} fills in. */
+export interface SampleInputOptions {
+  /** Fill in the optional parameters and properties too (default false). */
+  readonly includeOptional?: boolean;
+}
+
+/**
+ * Lists of one item look the same in every style (`ids=a`), so repeat the item
+ * where the style matters.
+ */
+function lengthenList(value: unknown, param: ParameterCandidate): unknown {
+  const { maxItems } = param.schema as JsonSchemaObject;
+  return Array.isArray(value) &&
+    value.length === 1 &&
+    param.location !== "body" &&
+    !(typeof maxItems === "number" && maxItems < 2)
+    ? [value[0], value[0]]
+    : value;
+}
+
 /**
  * Build a safe sample argument object for a tool's smoke call: every required
- * parameter (including a required request body), keyed by the parameter name the
- * generated handler reads. Optional parameters are omitted so the call is
- * minimal and always satisfies the registered Zod schema.
+ * parameter (including a required request body), keyed by the argument name the
+ * generated handler reads. Optional parameters are omitted, so the call is
+ * minimal, unless `includeOptional` asks for all of them. Either way it satisfies
+ * the registered Zod schema.
  */
 export function sampleToolInput(
   candidate: ToolCandidate,
+  { includeOptional = false }: SampleInputOptions = {},
 ): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   for (const param of candidate.parameters) {
-    if (!param.required) continue;
-    args[param.name] = sampleFromSchema(param.schema, { includeOptional: false });
+    if (!param.required && !includeOptional) continue;
+    const value = sampleFromSchema(param.schema, {
+      includeOptional,
+      files: includeOptional && carriesFiles(param),
+    });
+    if (value === undefined) continue;
+    args[argKey(param)] = includeOptional ? lengthenList(value, param) : value;
   }
   return args;
 }

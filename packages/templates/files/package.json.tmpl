@@ -1,11 +1,11 @@
 {
-  "name": "{{PACKAGE_NAME}}",
-  "version": "{{SERVER_VERSION}}",
+  "name": {{PACKAGE_NAME:json}},
+  "version": {{SERVER_VERSION:json}},
   "private": true,
-  "description": "{{DESCRIPTION}}",
+  "description": {{DESCRIPTION:json}},
   "type": "module",
   "bin": {
-    "{{PACKAGE_NAME}}": "./dist/server.js"
+    {{PACKAGE_NAME:json}}: "./dist/server.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -13,9 +13,9 @@
     "dev": "node --experimental-strip-types src/server.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "{{SDK_VERSION}}",
-    "express": "{{EXPRESS_VERSION}}",
-    "zod": "{{ZOD_VERSION}}"
+    "@modelcontextprotocol/sdk": {{SDK_VERSION:json}},
+    "express": {{EXPRESS_VERSION:json}},
+    "zod": {{ZOD_VERSION:json}}
   },
   "devDependencies": {
     "@types/express": "^5.0.0",

@@ -69,6 +69,23 @@ export type ParameterLocation =
   | "body"
   | "arg";
 
+/** How a list or object is laid out as text (the OpenAPI `style`s). */
+export type ParameterStyle =
+  | "form"
+  | "simple"
+  | "label"
+  | "matrix"
+  | "spaceDelimited"
+  | "pipeDelimited"
+  | "deepObject";
+
+/** How one field of a form or multipart body is sent (OpenAPI `encoding`). */
+export interface FieldEncoding {
+  readonly contentType?: string;
+  readonly style?: ParameterStyle;
+  readonly explode?: boolean;
+}
+
 /** A single input parameter of a tool. */
 export interface ParameterCandidate {
   /** Parameter name as the source declares it. */
@@ -81,6 +98,87 @@ export interface ParameterCandidate {
   readonly schema: JsonSchema;
   /** Human-readable description, when the source provides one. */
   readonly description?: string;
+  /**
+   * The tool argument that carries this parameter, when it cannot be `name`
+   * because another parameter of the operation has the same name. Read it with
+   * {@link argKey}; the API is always sent `name`.
+   */
+  readonly argName?: string;
+  /** Layout of a list or object; absent means the default for the location. */
+  readonly style?: ParameterStyle;
+  /** Whether a list or object is split up; absent means the style's default. */
+  readonly explode?: boolean;
+  /**
+   * Media type of the value. For a body, absent means `application/json`. For
+   * any other parameter it is only set when the value is a document in itself
+   * (the OpenAPI `content` keyword).
+   */
+  readonly contentType?: string;
+  /** For form and multipart bodies: how individual fields are sent. */
+  readonly encoding?: Readonly<Record<string, FieldEncoding>>;
+}
+
+/** The layout of a parameter with the OpenAPI defaults filled in. */
+export function parameterLayout(
+  parameter: Pick<ParameterCandidate, "location" | "style" | "explode">,
+): { style: ParameterStyle; explode: boolean } {
+  const { location } = parameter;
+  const style =
+    parameter.style ??
+    (location === "path" || location === "header" ? "simple" : "form");
+  return { style, explode: parameter.explode ?? style === "form" };
+}
+
+/** The tool argument that carries a parameter. */
+export function argKey(parameter: ParameterCandidate): string {
+  return parameter.argName ?? parameter.name;
+}
+
+/**
+ * Whether a body can carry files: a multipart form, or a format that is sent
+ * exactly as given. JSON and urlencoded forms only hold text.
+ */
+export function carriesFiles(parameter: ParameterCandidate): boolean {
+  return (
+    parameter.location === "body" &&
+    !/[/+]json\b|\*|^application\/x-www-form-urlencoded\b/i.test(
+      parameter.contentType ?? "application/json",
+    )
+  );
+}
+
+/**
+ * Give parameters that share a name their own argument, such as `id__path` and
+ * `id__query`. The parameters of one tool become the keys of one object, so
+ * without this one of them would silently replace the other.
+ */
+export function separateArgNames(
+  parameters: readonly ParameterCandidate[],
+): ParameterCandidate[] {
+  const count = (name: string): number =>
+    parameters.filter((p) => p.name === name).length;
+  const used = new Set(
+    parameters.map((p) => p.name).filter((name) => count(name) === 1),
+  );
+  return parameters.map((p) =>
+    count(p.name) === 1
+      ? p
+      : { ...p, argName: uniqueName(`${p.name}__${p.location}`, used) },
+  );
+}
+
+/** The JSON Schema of the argument object that carries these parameters. */
+export function argumentsSchema(
+  parameters: readonly ParameterCandidate[],
+): JsonSchema {
+  const required = parameters.filter((p) => p.required).map(argKey);
+  return {
+    type: "object",
+    properties: Object.fromEntries(
+      parameters.map((p) => [argKey(p), p.schema]),
+    ),
+    ...(required.length > 0 ? { required } : {}),
+  };
 }
 
 /**
@@ -208,11 +306,14 @@ export function isLowConfidence(candidate: ToolCandidate): boolean {
  * runs, and trim. Empty results fall back to `tool`.
  */
 export function sanitizeToolName(raw: string): string {
-  const cleaned = raw
-    .replace(/[^A-Za-z0-9_-]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^[_-]+|[_-]+$/g, "");
-  return cleaned.length > 0 ? cleaned : "tool";
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/_+/g, "_");
+  // Trim with a scan: a regex for the end takes quadratic time on "a-----b".
+  const isEdge = (index: number): boolean => "_-".includes(cleaned[index]!);
+  let start = 0;
+  let end = cleaned.length;
+  while (start < end && isEdge(start)) start += 1;
+  while (end > start && isEdge(end - 1)) end -= 1;
+  return cleaned.slice(start, end) || "tool";
 }
 
 /**

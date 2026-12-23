@@ -63,6 +63,11 @@ export interface DriverOutcome {
   readonly toolResults: readonly ToolCallResult[];
   /** Driver + server stderr (for logs / repair context). */
   readonly output: string;
+  /**
+   * Whether a real server ran, so that every successful call must have reached
+   * the upstream mock. Fake toolchains leave it out.
+   */
+  readonly reachesUpstream?: boolean;
 }
 
 /** The verification I/O boundary. */
@@ -225,7 +230,15 @@ export class NodeToolchain implements Toolchain {
     writeFileSync(driverPath, DRIVER_SOURCE);
     writeFileSync(specPath, JSON.stringify(spec));
     // Ensure the output file exists even if the driver dies hard.
-    writeFileSync(outPath, JSON.stringify({ bootOk: false, advertisedTools: [], toolResults: [], output: "" }));
+    writeFileSync(
+      outPath,
+      JSON.stringify({
+        bootOk: false,
+        advertisedTools: [],
+        toolResults: [],
+        output: "",
+      }),
+    );
     openSync(stderrPath, "w");
 
     const { output } = await run(
@@ -240,6 +253,7 @@ export class NodeToolchain implements Toolchain {
         bootOk: parsed.bootOk,
         advertisedTools: parsed.advertisedTools ?? [],
         toolResults: parsed.toolResults ?? [],
+        reachesUpstream: true,
         output: `${output}\n${parsed.output ?? ""}`.trim(),
       };
     } catch (error) {

@@ -59,19 +59,31 @@ loop, and **(d)** the generated server's calls to the upstream API.
 
 ### 4.1 Injection from spec → generated code (Tampering / EoP)
 
-**Threat.** A hostile spec embeds code in a description, title, or parameter
-name (`"; doEvil(); //`, `${process.env.SECRET}`, `*/ … /*`) hoping it becomes
-executable TypeScript in the generated server.
+**Threat.** A hostile spec embeds code in a description, title, path, server URL,
+version, or parameter name (`"; doEvil(); //`, `${process.env.SECRET}`, `*/ … /*`) hoping it becomes
+executable TypeScript in the generated server. mcpgen starts that server to verify
+it, so this would run on the user's machine. 0.1.0 had this hole for paths, server
+URLs and versions (see [`docs/incidents.md`](./docs/incidents.md)).
 
 **Controls.**
 - All user-derived strings are emitted via `JSON.stringify` literals; identifiers
   are sanitized (`sanitizeToolName`) or quoted (`propertyKey`). Tool input is
   read from `args` by bracketed index, never spliced into code.
-- Template rendering is a single non-recursive `{{TOKEN}}` pass, so `{{…}}`
-  hidden in user content is **not** re-expanded.
-- `adversarial.test.ts` feeds injection payloads through and asserts every
-  generated file still parses as valid TypeScript (a breakout would unbalance a
-  string literal and fail to parse) and that the secure-MCP audit stays clean.
+- Every template slot names its context (`{{API_BASE_URL:ts}}`), and
+  `renderTemplate` escapes the value for it: TypeScript, JSON, YAML and TOML
+  strings, comments, Markdown, and env files
+  (`packages/templates/src/escape.ts`). A `:code` slot only accepts a value
+  marked with `rawCode()`; a slot without a context only accepts a plain name.
+- Rendering is a single non-recursive pass, so `{{…}}` hidden in user content is
+  **not** re-expanded.
+- `adversarial.test.ts` puts hostile text in every spec field that reaches a
+  template, builds and starts the server, and checks that nothing ran. It also
+  fails when a new raw slot is added.
+
+**Residual risk.** With an API key, the model writes the handlers after reading
+the spec, so a hostile spec can try to talk it into writing harmful code, which
+verification then runs. The secure-MCP audit looks for known patterns but does
+not block this. Use `--offline` for specs you do not trust.
 
 ### 4.2 Credential leakage (Information disclosure)
 
@@ -101,7 +113,7 @@ try to abuse that to run arbitrary commands or exhaust the host.
   so there is no shell-injection surface; every stage has a timeout.
 - Verification runs in a self-cleaning OS temp dir, removed in a `finally` block.
 - The mock-upstream layer means smoke tests **never** hit a real third-party API.
-- The audit's `no-shell-or-eval` rule guarantees generated handlers contain no
+- The audit's `no-shell-or-eval` rule checks generated handlers for known
   process/eval sinks; `no-dynamic-eval` enforces the same for mcpgen's own code
   (which only ever uses safe argv subprocesses).
 - *Residual risk:* `npm install` runs third-party install scripts. Treat

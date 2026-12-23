@@ -5,12 +5,20 @@
  *  - Injection-y descriptions and parameter names cannot break out of the
  *    generated TypeScript: everything hostile is emitted as an escaped literal,
  *    the output still parses as valid TS, and the security audit stays clean.
+ *  - Hostile text in any spec field never runs: the generated server is built and
+ *    started for real, and nothing from the spec executes.
  *  - A very large spec is parsed and generated without falling over.
  */
+import { readFileSync, readdirSync } from "node:fs";
+import { templatesDir } from "@mcpgen/templates";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { OfflineToolchain } from "../../test/helpers/offline-toolchain.js";
 import { auditGeneratedProject } from "../security/audit.js";
 import { openApiSource, OpenApiValidationError } from "../parsers/openapi.js";
+import type { DriverSpec } from "../verify/toolchain.js";
+import { verifyProject } from "../verify/verify.js";
 import { generateProject } from "./engine.js";
 
 /** Assert a string is syntactically valid TypeScript (no parse errors). */
@@ -153,6 +161,233 @@ describe("injection-y content cannot break out of generated code", () => {
     expect(toolFile).toContain("{{TOOL_NAME}}");
   });
 });
+
+/**
+ * Verification points the server at a mock through MCPGEN_API_BASE_URL, which
+ * hides the default from the spec. Also start the server without it, the way a
+ * user would.
+ */
+class UserStartToolchain extends OfflineToolchain {
+  userStart = "";
+  override async runDriver(dir: string, spec: DriverSpec) {
+    const env = { MCPGEN_TRANSPORT: "stdio" };
+    const started = await super.runDriver(dir, { ...spec, env, calls: [] });
+    this.userStart = started.output;
+    return super.runDriver(dir, spec);
+  }
+}
+
+describe("text from the spec never runs on the user's machine", () => {
+  // Prints RAN only if it executes: echoing the payload prints `"RA"+"N"`.
+  const CODE = 'console.error("RA"+"N")';
+  const RAN = /RAN/;
+
+  /** Tries to break out of every kind of place a template can put a value. */
+  const BREAKOUT = [
+    `*/${CODE};/*`, // block comment
+    `"+${CODE}+"`, // double-quoted string
+    `'+${CODE}+'`, // single-quoted string
+    `\`+${CODE}+\``, // template literal
+    `\\"+${CODE}+\\"`, // string that escapes only the quote
+    `\n${CODE};\n`, // line comment, or any single-line slot
+    `\u2028${CODE};\u2029`, // the other JavaScript line breaks
+    `<img src=x onerror=${CODE}>`, // Markdown viewers
+  ].join(" ");
+  const HOSTILE = `${BREAKOUT} \${${CODE}} {{HANDLER_BODY}}`;
+
+  /** Generate, build, start and call every tool, returning all the output. */
+  async function run(spec: unknown) {
+    const result = await openApiSource({ data: spec }).parse();
+    const project = await generateProject(result, { transport: "stdio" });
+    const toolchain = new UserStartToolchain();
+    const verification = await verifyProject(result, project.plan, project, {
+      toolchain,
+    });
+    const output = verification.stages
+      .map((s) => `[${s.stage}] ${s.detail}\n${s.log}`)
+      .concat(`[started by the user]\n${toolchain.userStart}`)
+      .join("\n");
+    return { project, verification, output };
+  }
+
+  function specWith(overrides: {
+    path?: string;
+    server?: string;
+    version?: string;
+  }) {
+    return {
+      openapi: "3.0.0",
+      info: { title: "Hostile", version: overrides.version ?? "1.0.0" },
+      servers: [{ url: overrides.server ?? "https://api.example.com" }],
+      paths: {
+        [overrides.path ?? "/ok"]: {
+          get: { responses: { "200": { description: "ok" } } },
+        },
+      },
+    };
+  }
+
+  const attacks = {
+    "API path": specWith({ path: "/a*/console.error('RA'+'N');/*b" }),
+    "server URL": specWith({
+      server: `https://api.example.com/"+${CODE}+"`,
+    }),
+    "info.version": specWith({ version: `1.0.0"+${CODE}+"` }),
+  };
+  for (const [field, spec] of Object.entries(attacks)) {
+    it(`does not run code from the ${field}`, async () => {
+      const { project, verification, output } = await run(spec);
+      expect(output).not.toMatch(RAN);
+      expect(verification.ok, output).toBe(true);
+      expect(() =>
+        JSON.parse(project.files.get("package.json")!),
+      ).not.toThrow();
+    });
+  }
+
+  it("does not run code from any field that reaches a template", async () => {
+    const schema = {
+      type: "object",
+      description: HOSTILE,
+      required: [HOSTILE],
+      properties: {
+        [HOSTILE]: { type: "string", description: HOSTILE },
+        choice: { type: "string", enum: [HOSTILE], default: HOSTILE },
+        mixed: { enum: [HOSTILE, 1], example: HOSTILE },
+      },
+    };
+    const { project, verification, output } = await run({
+      openapi: "3.0.0",
+      info: {
+        title: HOSTILE,
+        version: HOSTILE,
+        description: HOSTILE,
+        contact: { name: HOSTILE },
+        license: { name: HOSTILE },
+      },
+      servers: [{ url: `https://api.example.com/${HOSTILE}` }],
+      tags: [{ name: HOSTILE, description: HOSTILE }],
+      security: [{ key: [] }, { queryKey: [] }],
+      components: {
+        securitySchemes: {
+          key: { type: "apiKey", in: "header", name: HOSTILE },
+          queryKey: { type: "apiKey", in: "query", name: `q${HOSTILE}` },
+        },
+      },
+      paths: {
+        // Braces declare a parameter, so the path uses the brace-free payload.
+        [`/${BREAKOUT}`]: {
+          post: {
+            operationId: HOSTILE,
+            tags: [HOSTILE],
+            summary: HOSTILE,
+            description: HOSTILE,
+            parameters: [
+              { name: HOSTILE, in: "query", description: HOSTILE, schema },
+              { name: "id", in: "query", schema: { type: "string" } },
+            ],
+            requestBody: {
+              description: HOSTILE,
+              required: true,
+              content: { "application/json": { schema } },
+            },
+            responses: {
+              "200": {
+                description: HOSTILE,
+                content: { "application/json": { schema } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(output).not.toMatch(RAN);
+    expect(verification.stages.map((s) => [s.stage, s.ok]).slice(0, 3)).toEqual(
+      [
+        ["install", true],
+        ["build", true],
+        ["boot", true],
+      ],
+    );
+
+    // The config files still have the structure mcpgen wrote, with the hostile
+    // text (if any) as a plain value.
+    const pkg = JSON.parse(project.files.get("package.json")!);
+    expect(pkg.version).toBe(HOSTILE);
+    expect(pkg.description).toBe(HOSTILE);
+    expect(Object.keys(pkg).sort()).toEqual([
+      "bin",
+      "dependencies",
+      "description",
+      "devDependencies",
+      "engines",
+      "name",
+      "private",
+      "scripts",
+      "type",
+      "version",
+    ]);
+    expect(Object.keys(pkg.scripts)).toEqual(["build", "start", "dev"]);
+    const compose = parseYaml(project.files.get("docker-compose.yml")!);
+    expect(Object.keys(compose)).toEqual(["services"]);
+    expect(Object.keys(compose.services)).toEqual([project.serverName]);
+    const render = parseYaml(project.files.get("render.yaml")!);
+    expect(render.services).toHaveLength(1);
+    for (const line of project.files.get(".env.example")!.split("\n")) {
+      expect(line).toMatch(/^$|^#|^MCPGEN_[A-Z0-9_]*=[^\s"'`$]*$/);
+    }
+    for (const line of project.files.get("fly.toml")!.split("\n")) {
+      expect(line).toMatch(/^\s*($|#|\[|\w+ = ("[^"\\]*"|\d+|true|false)$)/);
+    }
+    for (const doc of ["README.md", "SECURITY.md"]) {
+      // HTML is inert inside a code span, so look at the text around them.
+      const text = project.files
+        .get(doc)!
+        .replace(/(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)/g, "");
+      expect(text).not.toMatch(/(?<!\\)<img/);
+    }
+  });
+
+  it("gives every template slot a context, so none is inserted raw", () => {
+    const slots = readdirSync(templatesDir()).flatMap((file) =>
+      [
+        ...readFileSync(`${templatesDir()}/${file}`, "utf8").matchAll(
+          /\{\{([^{}]*)\}\}/g,
+        ),
+      ].map((m) => `${file} ${m[1]}`),
+    );
+    expect(slots.length).toBeGreaterThan(0);
+    // `code` is the only raw context. Adding a slot here needs a good reason:
+    // its value must be code that mcpgen wrote.
+    expect(
+      slots.filter((s) => s.endsWith(":code")).map((s) => s.split(":")[0]),
+    ).toEqual(RAW_SLOTS);
+    for (const slot of slots) {
+      expect(slot).toMatch(
+        /^\S+ [A-Z_]+(:(ts|json|comment|md|mdcode|mdcell|yaml|toml|env|code))?$/,
+      );
+    }
+  });
+});
+
+/** Every slot that receives text mcpgen composed itself, file by file. */
+const RAW_SLOTS = [
+  "README.md.tmpl TOOL_LIST",
+  "README.md.tmpl CONNECT_SECTION",
+  "README.md.tmpl DEPLOY_SECTION",
+  "README.md.tmpl BASE_URL_NOTE",
+  "SECURITY.md.tmpl REVIEW_LIST",
+  "SECURITY.md.tmpl AUTH_NOTES",
+  "config.ts.tmpl AUTH_SCHEMES",
+  "env.example.tmpl ENV_VARS",
+  "render.yaml.tmpl RENDER_SECRET_ENV",
+  "server.ts.tmpl WELL_KNOWN_SECTION",
+  "tool.ts.tmpl INPUT_SHAPE",
+  "tool.ts.tmpl HANDLER_BODY",
+  "tools-index.ts.tmpl TOOL_IMPORTS",
+  "tools-index.ts.tmpl TOOL_ARRAY",
+];
 
 describe("huge specs are handled without falling over", () => {
   it("parses and generates a 400-operation spec", async () => {

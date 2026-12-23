@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ToolCandidate } from "../ir.js";
-import { MockLlmClient } from "./llm.js";
+import { type LlmRequest, MockLlmClient } from "./llm.js";
 import type { PlannedTool } from "./plan.js";
 import {
   buildHandlerBody,
@@ -90,6 +90,56 @@ describe("buildInputShape", () => {
   });
 });
 
+describe("file arguments", () => {
+  const upload = (contentType: string) =>
+    buildInputShape(
+      httpCandidate({
+        parameters: [
+          {
+            name: "body",
+            location: "body",
+            required: true,
+            contentType,
+            schema: {
+              type: "object",
+              properties: { file: { type: "string", format: "binary" } },
+            },
+          },
+        ],
+      }),
+    );
+
+  it("take a filename and bytes only where the format can carry them", () => {
+    expect(upload("multipart/form-data")).toContain("filename");
+    // apacta: a urlencoded form has no file parts, so this is plain text.
+    expect(upload("application/x-www-form-urlencoded")).toContain(
+      "file: z.string().optional()",
+    );
+    expect(upload("application/json")).toContain("file: z.string().optional()");
+  });
+});
+
+describe("buildHandlerBody (hostile names)", () => {
+  it("keeps the layout of a parameter called __proto__", () => {
+    const body = buildHandlerBody(
+      httpCandidate({
+        parameters: [
+          {
+            name: "__proto__",
+            location: "query",
+            required: false,
+            explode: false,
+            schema: { type: "array" },
+          },
+        ],
+      }),
+    );
+    expect(body).toContain(
+      'layouts: {"query":{"__proto__":{"explode":false}}}',
+    );
+  });
+});
+
 describe("buildHandlerBody (http)", () => {
   it("routes every parameter location into the request spec safely", () => {
     const body = buildHandlerBody(httpCandidate());
@@ -97,7 +147,7 @@ describe("buildHandlerBody (http)", () => {
     expect(body).toContain('path: "/things/{id}"');
     expect(body).toContain("pathParams: { id: args.id }");
     expect(body).toContain("query: { limit: args.limit }");
-    expect(body).toContain('headers: { "X-Trace": String(args["X-Trace"]) }');
+    expect(body).toContain('headers: { "X-Trace": args["X-Trace"] }');
     expect(body).toContain("body: args.body");
     expect(body).toContain("isError: res.status >= 400");
     // Never interpolates input into a URL — only structured fields.
@@ -135,6 +185,44 @@ describe("fallbackSynthesize", () => {
 });
 
 describe("synthesizeTool", () => {
+  it("tells the model how to send every part of the request", async () => {
+    const requests: LlmRequest[] = [];
+    const client = {
+      complete: (request: LlmRequest) => {
+        requests.push(request);
+        return Promise.resolve({ text: "{}" });
+      },
+    };
+    const candidate = httpCandidate({
+      parameters: [
+        {
+          name: "ids",
+          location: "query",
+          required: false,
+          schema: { type: "array" },
+          explode: false,
+        },
+        {
+          name: "body",
+          location: "body",
+          required: true,
+          schema: {
+            type: "object",
+            properties: { file: { type: "string", format: "binary" } },
+          },
+          contentType: "multipart/form-data",
+        },
+      ],
+    });
+    await synthesizeTool(client as never, candidate, planned);
+    const { system, messages } = requests[0]!;
+    for (const field of ["layouts", "cookies", "contentType", "bodyFields"]) {
+      expect(system).toContain(field);
+    }
+    // The model starts from the handler that is known to be right.
+    expect(messages[0]!.content).toContain(buildHandlerBody(candidate));
+  });
+
   it("uses the deterministic fallback when no client is given", async () => {
     const code = await synthesizeTool(undefined, httpCandidate(), planned);
     expect(code.fallback).toBe(true);

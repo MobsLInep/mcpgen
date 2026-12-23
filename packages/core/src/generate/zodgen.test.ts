@@ -94,3 +94,19 @@ describe("propertyKey", () => {
     );
   });
 });
+
+describe("jsonSchemaToZod — lists and objects inside an enum", () => {
+  // From apacta.com: a list was put inside the enum by mistake.
+  const listed = { type: "string", enum: ["all", "none", ["a", "b"]] };
+
+  it("falls back to the type, because z.literal() only takes scalars", () => {
+    expect(jsonSchemaToZod(listed)).toBe("z.string()");
+    expect(jsonSchemaToZod({ enum: [{ a: 1 }] })).toBe("z.unknown()");
+  });
+
+  it("still lists null", () => {
+    expect(jsonSchemaToZod({ type: "string", enum: ["a", null] })).toBe(
+      'z.union([z.literal("a"), z.literal(null)])',
+    );
+  });
+});
