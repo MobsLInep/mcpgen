@@ -101,7 +101,7 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
     }
     if (headerParams.length > 0) {
       const entries = headerParams
-        .map((p) => `${propertyKey(p.name)}: String(${argRef(p)})`)
+        .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
         .join(", ");
       lines.push(`    headers: { ${entries} },`);
     }

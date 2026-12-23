@@ -97,7 +97,7 @@ describe("buildHandlerBody (http)", () => {
     expect(body).toContain('path: "/things/{id}"');
     expect(body).toContain("pathParams: { id: args.id }");
     expect(body).toContain("query: { limit: args.limit }");
-    expect(body).toContain('headers: { "X-Trace": String(args["X-Trace"]) }');
+    expect(body).toContain('headers: { "X-Trace": args["X-Trace"] }');
     expect(body).toContain("body: args.body");
     expect(body).toContain("isError: res.status >= 400");
     // Never interpolates input into a URL — only structured fields.

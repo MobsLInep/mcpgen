@@ -30,8 +30,8 @@ export interface HttpRequestSpec {
   readonly pathParams?: Record<string, unknown>;
   /** Query parameters (undefined values are dropped; arrays repeat the key). */
   readonly query?: Record<string, unknown>;
-  /** Extra request headers. */
-  readonly headers?: Record<string, string>;
+  /** Header parameters (undefined values are dropped). */
+  readonly headers?: Record<string, unknown>;
   /** JSON request body. */
   readonly body?: unknown;
 }

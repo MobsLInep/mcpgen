@@ -36,7 +36,7 @@ function buildQuery(query: Record<string, unknown>): string {
 
 function applyAuth(
   scheme: AuthScheme,
-  headers: Record<string, string>,
+  headers: Headers,
   query: Record<string, unknown>,
 ): void {
   const secret = scheme.envVar ? process.env[scheme.envVar] : undefined;
@@ -46,14 +46,14 @@ function applyAuth(
       if (scheme.in === "query" && scheme.name) {
         query[scheme.name] = secret;
       } else if (scheme.name) {
-        headers[scheme.name] = secret;
+        headers.set(scheme.name, secret);
       }
       break;
     case "bearer":
-      headers["Authorization"] = `Bearer ${secret}`;
+      headers.set("Authorization", `Bearer ${secret}`);
       break;
     case "basic":
-      headers["Authorization"] = `Basic ${secret}`;
+      headers.set("Authorization", `Basic ${secret}`);
       break;
     case "none":
       break;
@@ -64,10 +64,13 @@ function applyAuth(
 export function createHttpClient(config: Config): HttpClient {
   return {
     async request(spec: HttpRequestSpec): Promise<HttpResponse> {
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-        ...spec.headers,
-      };
+      const headers = new Headers({ Accept: "application/json" });
+      for (const [name, value] of Object.entries(spec.headers ?? {})) {
+        // An optional header that was not given must not be sent at all.
+        if (value !== undefined && value !== null) {
+          headers.set(name, String(value));
+        }
+      }
       const query: Record<string, unknown> = { ...spec.query };
 
       for (const scheme of config.auth) applyAuth(scheme, headers, query);
@@ -77,7 +80,7 @@ export function createHttpClient(config: Config): HttpClient {
 
       const init: RequestInit = { method: spec.method, headers };
       if (spec.body !== undefined) {
-        headers["Content-Type"] = "application/json";
+        headers.set("Content-Type", "application/json");
         init.body = JSON.stringify(spec.body);
       }
 
