@@ -84,7 +84,9 @@ function bodyFields(param: ParameterCandidate): Record<string, object> {
 function layouts(
   parameters: readonly ParameterCandidate[],
 ): Record<string, Record<string, object>> {
-  const out: Record<string, Record<string, object>> = {};
+  // Names come from the spec, so collect them in a Map: a name such as
+  // `__proto__` would change an object instead of being stored in it.
+  const places = new Map<string, [string, object][]>();
   for (const { name, location, style, explode, contentType } of parameters) {
     if (location === "body") continue;
     const layout = contentType
@@ -94,10 +96,12 @@ function layouts(
           ...(explode === undefined ? {} : { explode }),
         };
     if (Object.keys(layout).length > 0) {
-      (out[location] ??= {})[name] = layout;
+      places.set(location, [...(places.get(location) ?? []), [name, layout]]);
     }
   }
-  return out;
+  return Object.fromEntries(
+    [...places].map(([place, list]) => [place, Object.fromEntries(list)]),
+  );
 }
 
 /** Map a parameter's JSON Schema to a raw-shape entry (`key: zodExpr`). */

@@ -193,7 +193,10 @@ function chooseBody(
   }
   // Other formats (text, XML, images) are sent exactly as given, so the
   // argument is text or a file, whatever structure the schema describes.
-  const isText = /^text\/|xml|yaml|javascript/i.test(contentType);
+  const isText =
+    /^(text\/|[^/]+\/([^;]+\+)?(xml|yaml|x-yaml|javascript)\b)/i.test(
+      contentType,
+    );
   return {
     contentType,
     schema:

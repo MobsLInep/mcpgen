@@ -119,6 +119,27 @@ describe("file arguments", () => {
   });
 });
 
+describe("buildHandlerBody (hostile names)", () => {
+  it("keeps the layout of a parameter called __proto__", () => {
+    const body = buildHandlerBody(
+      httpCandidate({
+        parameters: [
+          {
+            name: "__proto__",
+            location: "query",
+            required: false,
+            explode: false,
+            schema: { type: "array" },
+          },
+        ],
+      }),
+    );
+    expect(body).toContain(
+      'layouts: {"query":{"__proto__":{"explode":false}}}',
+    );
+  });
+});
+
 describe("buildHandlerBody (http)", () => {
   it("routes every parameter location into the request spec safely", () => {
     const body = buildHandlerBody(httpCandidate());

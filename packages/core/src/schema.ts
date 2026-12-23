@@ -140,7 +140,7 @@ export function isFileSchema(schema: unknown): boolean {
     // OpenAPI 3.1 describes a file by its media type alone.
     (typeof s.contentMediaType === "string" &&
       s.contentEncoding === undefined &&
-      !/^text\/|json/i.test(s.contentMediaType))
+      !/^(text\/|[^/]+\/([^;]+\+)?json\b)/i.test(s.contentMediaType))
   );
 }
 
