@@ -64,6 +64,8 @@ export interface SummaryData {
         readonly repairs: number;
       }
     | "skipped";
+  /** What the user has to do before the server can work. */
+  readonly warnings?: readonly string[];
 }
 
 /** The summary as individual rows (no surrounding box). */
@@ -87,6 +89,9 @@ export function summaryRows(data: SummaryData): string[] {
     rows.push(
       `${pc.yellow("●")} some tools used deterministic fallback — review SECURITY.md`,
     );
+  }
+  for (const warning of data.warnings ?? []) {
+    rows.push(`${pc.yellow("●")} ${warning}`);
   }
   return rows;
 }

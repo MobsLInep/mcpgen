@@ -376,6 +376,7 @@ const RAW_SLOTS = [
   "README.md.tmpl TOOL_LIST",
   "README.md.tmpl CONNECT_SECTION",
   "README.md.tmpl DEPLOY_SECTION",
+  "README.md.tmpl BASE_URL_NOTE",
   "SECURITY.md.tmpl REVIEW_LIST",
   "SECURITY.md.tmpl AUTH_NOTES",
   "config.ts.tmpl AUTH_SCHEMES",

@@ -66,11 +66,14 @@ function envTransport(): "stdio" | "http" {
 /** Load configuration from the environment. */
 export function loadConfig(): Config {
   const baseUrl =
-    process.env.MCPGEN_API_BASE_URL ?? {{API_BASE_URL:ts}};
+    process.env.MCPGEN_API_BASE_URL || {{API_BASE_URL:ts}};
   if (!baseUrl) {
     throw new Error(
-      "No upstream base URL configured. Set MCPGEN_API_BASE_URL.",
+      "The API spec has no full server URL. Set MCPGEN_API_BASE_URL to the full URL of the API.",
     );
+  }
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    throw new Error("MCPGEN_API_BASE_URL must start with http:// or https://.");
   }
   const port = Number.parseInt(process.env.MCPGEN_HTTP_PORT ?? "3000", 10);
   const resolvedPort = Number.isFinite(port) ? port : 3000;

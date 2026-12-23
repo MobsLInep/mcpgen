@@ -9,6 +9,7 @@
 import { escapeFor, rawCode, renderTemplate } from "@mcpgen/templates";
 import type { AuthRequirement, ParseResult, ToolCandidate } from "../ir.js";
 import { sanitizeToolName } from "../ir.js";
+import { type BaseUrl, resolveBaseUrl } from "./base-url.js";
 import type { Plan, PlannedTool } from "./plan.js";
 import type { ToolCode } from "./synthesize.js";
 
@@ -37,6 +38,8 @@ export interface GeneratedProject {
   readonly toolCount: number;
   /** Whether any tool fell back to deterministic synthesis. */
   readonly usedFallback: boolean;
+  /** What the user has to do before the server can work. */
+  readonly warnings: readonly string[];
   /**
    * The plan this project was assembled from. Carried on the result so the
    * verification loop can derive expected tool names + smoke inputs without
@@ -179,9 +182,11 @@ export function assembleProject(
 ): GeneratedProject {
   const files = new Map<string, string>();
   const serverName = plan.serverName || "mcp-server";
-  const packageName = sanitizeToolName(serverName).toLowerCase() || "mcp-server";
+  const packageName =
+    sanitizeToolName(serverName).toLowerCase() || "mcp-server";
   const version = result.metadata.version ?? "0.1.0";
-  const baseUrl = result.metadata.servers?.[0] ?? "";
+  const base = resolveBaseUrl(result.metadata.servers);
+  const baseUrl = base.url ?? "";
   const schemes = deriveAuthSchemes(result, options.auth);
 
   // The http transport gets remote-hardening scaffolding; OAuth discovery is
@@ -288,9 +293,11 @@ export function assembleProject(
       PACKAGE_NAME: packageName,
       DESCRIPTION: plan.serverDescription,
       SOURCE_KIND: result.metadata.kind,
-      API_BASE_URL: baseUrl,
+      BASE_URL_NOTE: rawCode(baseUrlNote(base)),
       TOOL_LIST: rawCode(toolListDoc(plan)),
-      CONNECT_SECTION: rawCode(connectSectionDoc(packageName, options.transport, schemes)),
+      CONNECT_SECTION: rawCode(
+        connectSectionDoc(packageName, options.transport, schemes, base),
+      ),
       DEPLOY_SECTION: rawCode(deploySectionDoc(packageName, wantsOAuth)),
     }),
   );
@@ -308,8 +315,16 @@ export function assembleProject(
     serverName: packageName,
     toolCount: plan.tools.length,
     usedFallback,
+    warnings: base.url === undefined ? [base.warning] : [],
     plan,
   };
+}
+
+/** Render the README's note on the base URL (inside a table cell). */
+function baseUrlNote(base: BaseUrl): string {
+  return base.url === undefined
+    ? `**Required.** ${escapeFor("md", base.warning)}`
+    : `Upstream API base URL (default ${escapeFor("mdcell", base.url)}).`;
 }
 
 /** Emit the `AuthScheme[]` literal for `config.ts` (config fields only). */
@@ -354,9 +369,11 @@ function connectSectionDoc(
   packageName: string,
   transport: "stdio" | "http",
   schemes: AuthScheme[],
+  base: BaseUrl,
 ): string {
   const serverPath = `/ABSOLUTE/PATH/TO/${packageName}/dist/server.js`;
   const env: Record<string, string> = {};
+  if (base.url === undefined) env.MCPGEN_API_BASE_URL = "<full-api-url>";
   for (const scheme of schemes) env[scheme.envVar] = "<your-credential>";
 
   // The server entry under each of the three clients' config keys.
@@ -464,7 +481,7 @@ function deploySectionDoc(packageName: string, wantsOAuth: boolean): string {
     "```bash",
     `docker build -t ${packageName} .`,
     `docker run -p 3000:3000 --env-file .env ${packageName}`,
-    "# now: curl http://localhost:3000/healthz  →  {\"status\":\"ok\",...}",
+    '# now: curl http://localhost:3000/healthz  →  {"status":"ok",...}',
     "```",
     "",
     "### Docker Compose (local)",

@@ -63,10 +63,14 @@ interface OpenApiDoc {
   openapi?: string;
   swagger?: string;
   info?: { title?: string; version?: string; description?: string };
-  servers?: Array<{ url?: string }>;
+  servers?: Server[];
   paths?: Record<string, PathItem | undefined>;
   security?: SecurityRequirement[];
   components?: { securitySchemes?: Record<string, SecurityScheme | undefined> };
+}
+interface Server {
+  url?: string;
+  variables?: Record<string, { default?: string } | undefined>;
 }
 interface PathItem {
   parameters?: Parameter[];
@@ -338,6 +342,14 @@ function buildTool(
   };
 }
 
+/** A server's URL with its `{variables}` set to their defaults. */
+function serverUrl({ url, variables }: Server): string | undefined {
+  return url?.replace(
+    /\{([^{}]+)\}/g,
+    (slot, name: string) => variables?.[name]?.default ?? slot,
+  );
+}
+
 /** Coerce the various input shapes into something the parser library accepts. */
 function resolveInput(input: OpenApiInput): {
   forValidation: string | object;
@@ -404,7 +416,7 @@ export function openApiSource(input: OpenApiInput): Source {
         ...(doc.servers && doc.servers.length > 0
           ? {
               servers: doc.servers
-                .map((s) => s.url)
+                .map(serverUrl)
                 .filter((u): u is string => Boolean(u)),
             }
           : {}),

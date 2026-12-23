@@ -122,6 +122,8 @@ export interface GenerateSummary {
   transport: "stdio" | "http";
   files: string[];
   verification: { ok: boolean; passes: number; repairs: number } | "skipped";
+  /** What the user has to do before the server can work. */
+  warnings: readonly string[];
   /** Set when verification failed and a report was written. */
   reportPath?: string;
 }
@@ -147,6 +149,7 @@ export async function runGenerate(
   });
 
   writeProject(project, outDir);
+  for (const warning of project.warnings) log(`\n⚠️  ${warning}`);
 
   const lines = [
     `Generated ${project.toolCount} tool(s) for "${project.serverName}" (${note}).`,
@@ -171,6 +174,7 @@ export async function runGenerate(
     transport,
     files: [...project.files.keys()].sort(),
     verification: "skipped",
+    warnings: project.warnings,
   };
 
   if (!options.verify) {

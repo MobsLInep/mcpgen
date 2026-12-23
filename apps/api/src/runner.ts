@@ -138,7 +138,7 @@ export const realRunner: JobRunner = async (job: Job, emit) => {
     group: "generate",
     stage: "synthesize",
     state: "ok",
-    detail: `${project.toolCount} tool(s)${project.usedFallback ? " (some fallback)" : ""}`,
+    detail: `${project.toolCount} tool(s)${project.usedFallback ? " (some fallback)" : ""}${project.warnings.map((w) => `. ${w}`).join("")}`,
   });
   emit({ type: "stage", group: "generate", stage: "assemble", state: "start" });
   emit({

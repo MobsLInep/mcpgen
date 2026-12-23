@@ -144,6 +144,7 @@ export async function runInit(): Promise<number> {
       note: result.summary.note,
       usedFallback: result.summary.usedFallback,
       verification: result.summary.verification,
+      warnings: result.summary.warnings,
     }).join("\n"),
     "Summary",
   );
