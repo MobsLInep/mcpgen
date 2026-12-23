@@ -18,7 +18,15 @@ import {
   type ToolCandidate,
   argKey,
 } from "../ir.js";
-import { EMPTY_PATH, type SchemaPath, enter, scalarEnum } from "../schema.js";
+import {
+  EMPTY_PATH,
+  type SchemaPath,
+  enter,
+  fitsSchema,
+  isPlainObject,
+  primaryType,
+  scalarEnum,
+} from "../schema.js";
 
 /** Options that steer how a value is sampled. */
 export interface SampleOptions {
@@ -47,17 +55,9 @@ function sampleString(schema: JsonSchemaObject): string {
   }
 }
 
-/** First concrete `type` for a schema that may list several. */
-function primaryType(schema: JsonSchemaObject): string | undefined {
-  const t = schema.type;
-  if (Array.isArray(t))
-    return t.find((x) => x !== "null") as string | undefined;
-  return typeof t === "string" ? t : undefined;
-}
-
 /**
  * Synthesize a deterministic example value for a JSON Schema. Honors `example`,
- * `default`, `const`, and `enum` when present; otherwise derives a minimal value
+ * `default`, `const`, and `enum` when they fit the schema; otherwise derives a minimal value
  * from `type`. Unknown/empty schemas fall back to a short string. Where a schema
  * contains itself the sample stops: `undefined`, which leaves the property out.
  */
@@ -71,25 +71,35 @@ export function sampleFromSchema(
   const inside = enter(path, schema);
 
   const s = schema;
-  if ("example" in s && s.example !== undefined) return s.example;
-  if ("default" in s && s.default !== undefined) return s.default;
-  if ("const" in s) return s.const;
-  const enumValues = scalarEnum(s);
-  if (enumValues) return enumValues[0];
-
-  // Composition keywords: sample the first branch that has a sample.
-  for (const key of ["allOf", "oneOf", "anyOf"] as const) {
-    const branch = s[key];
-    if (Array.isArray(branch) && branch.length > 0) {
-      for (const option of branch as JsonSchema[]) {
-        const value = sampleFromSchema(option, options, inside);
-        if (value !== undefined) return value;
-      }
-      return undefined;
-    }
+  // Specs often carry examples of the wrong type, so only use one that fits.
+  for (const value of [s.example, s.default, s.const, scalarEnum(s)?.[0]]) {
+    if (value !== undefined && fitsSchema(value, s)) return value;
   }
 
-  const type = primaryType(s) ?? (s.properties ? "object" : undefined);
+  if (Array.isArray(s.allOf) && s.allOf.length > 0) {
+    // Every branch applies, so combine them (with the schema's own properties).
+    const { allOf, ...own } = s;
+    const parts = [
+      ...(allOf as JsonSchema[]),
+      ...(primaryType(own) ? [own] : []),
+    ]
+      .map((part) => sampleFromSchema(part, options, inside))
+      .filter((part) => part !== undefined);
+    return parts.length > 0 && parts.every(isPlainObject)
+      ? Object.assign({}, ...parts)
+      : parts[0];
+  }
+  for (const branches of [s.oneOf, s.anyOf]) {
+    if (!Array.isArray(branches) || branches.length === 0) continue;
+    // Either branch will do: take the first that has a sample.
+    for (const branch of branches as JsonSchema[]) {
+      const value = sampleFromSchema(branch, options, inside);
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  }
+
+  const type = primaryType(s);
   switch (type) {
     case "object": {
       const out: Record<string, unknown> = {};

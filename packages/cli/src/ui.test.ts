@@ -8,6 +8,15 @@ import {
 } from "./ui.js";
 
 describe("friendlyError", () => {
+  it("explains a source with no operations", () => {
+    const err = Object.assign(new Error('No operations found in "Empty"'), {
+      name: "NoOperationsError",
+    });
+    const out = friendlyError(err);
+    expect(out.message).toBe('No operations found in "Empty"');
+    expect(out.fix).toContain("paths");
+  });
+
   it("maps ENOENT to a path hint", () => {
     const err = Object.assign(new Error("ENOENT: no such file"), {
       code: "ENOENT",

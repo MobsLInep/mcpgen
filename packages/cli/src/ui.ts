@@ -143,6 +143,11 @@ export function friendlyError(error: unknown): FriendlyError {
         message: `the OpenAPI spec is invalid: ${message}`,
         fix: "validate it (e.g. https://editor.swagger.io) and fix the reported path, then retry.",
       };
+    case "NoOperationsError":
+      return {
+        message,
+        fix: "mcpgen makes one tool per endpoint, and this source has none. Check that the spec has entries under `paths`. Run `mcpgen inspect <source>` to see what was parsed.",
+      };
     case "MissingApiKeyError":
       return {
         message: "no Anthropic API key configured",

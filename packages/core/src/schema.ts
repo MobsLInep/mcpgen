@@ -5,7 +5,7 @@
  * so every recursive walk has to remember which schemas it is currently inside.
  */
 
-import type { JsonSchemaObject } from "./ir.js";
+import type { JsonSchema, JsonSchemaObject } from "./ir.js";
 
 /** The schemas a walk is currently inside, outermost first. */
 export type SchemaPath = ReadonlySet<object>;
@@ -58,4 +58,71 @@ export function primaryType(schema: JsonSchemaObject): string | undefined {
     : type;
   if (typeof first === "string") return first;
   return schema.properties ? "object" : undefined;
+}
+
+/**
+ * Whether a value fits a schema's enum, types and required properties. This is
+ * what the generated Zod shape checks, so a value that fits is accepted by the
+ * server. Limits such as `minimum` and `pattern` are not checked.
+ */
+export function fitsSchema(
+  value: unknown,
+  schema: JsonSchema,
+  path: SchemaPath = EMPTY_PATH,
+): boolean {
+  if (typeof schema === "boolean") return schema;
+  if (path.has(schema)) return true;
+  const inside = enter(path, schema);
+  const fits = (item: unknown, inner: unknown): boolean =>
+    fitsSchema(item, inner as JsonSchema, inside);
+
+  const values = scalarEnum(schema);
+  if (values) return (values as readonly unknown[]).includes(value);
+
+  const { allOf, oneOf, anyOf } = schema;
+  if (Array.isArray(allOf) && !allOf.every((s) => fits(value, s))) return false;
+  if (Array.isArray(oneOf) && !oneOf.some((s) => fits(value, s))) return false;
+  if (Array.isArray(anyOf) && !anyOf.some((s) => fits(value, s))) return false;
+
+  switch (primaryType(schema)) {
+    case "string":
+    case "boolean":
+      return typeof value === primaryType(schema);
+    case "integer":
+      return Number.isInteger(value);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "null":
+      return value === null;
+    case "array":
+      return (
+        Array.isArray(value) &&
+        (schema.items === undefined ||
+          value.every((item) => fits(item, schema.items)))
+      );
+    case "object": {
+      if (!isPlainObject(value)) return false;
+      const properties = (schema.properties ?? {}) as Record<string, unknown>;
+      const required = Array.isArray(schema.required) ? schema.required : [];
+      return (
+        required.every((key) => value[key as string] !== undefined) &&
+        Object.entries(properties).every(
+          ([key, inner]) => value[key] === undefined || fits(value[key], inner),
+        )
+      );
+    }
+    default:
+      return true;
+  }
+}
+
+/** Whether a value is a `{}`-style object: not a list, a Date or null. */
+export function isPlainObject(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value) as null)
+  );
 }

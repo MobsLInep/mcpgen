@@ -100,3 +100,55 @@ describe("sampleToolInput (petstore)", () => {
     });
   });
 });
+
+describe("sampleFromSchema — spec examples of the wrong type", () => {
+  const body = {
+    type: "object",
+    required: ["value"],
+    properties: { value: { type: "number" } },
+  };
+
+  it("ignores an example, default, const or enum that does not fit", () => {
+    // From wyjyt: the example for an object body is the JSON as text.
+    expect(sampleFromSchema({ ...body, example: '{"value": 1}' })).toEqual({
+      value: 1,
+    });
+    expect(sampleFromSchema({ type: "integer", example: "12" })).toBe(1);
+    expect(sampleFromSchema({ type: "string", default: 5 })).toBe("example");
+    expect(sampleFromSchema({ type: "boolean", const: "yes" })).toBe(true);
+    expect(sampleFromSchema({ type: "string", example: null })).toBe("example");
+  });
+
+  it("checks inside objects and lists", () => {
+    expect(sampleFromSchema({ ...body, example: { value: "x" } })).toEqual({
+      value: 1,
+    });
+    expect(sampleFromSchema({ ...body, example: {} })).toEqual({ value: 1 });
+    expect(
+      sampleFromSchema({
+        type: "array",
+        items: { type: "integer" },
+        example: ["a"],
+      }),
+    ).toEqual([1]);
+  });
+
+  it("still uses an example that fits", () => {
+    const example = { value: 2.5, note: "extra" };
+    expect(sampleFromSchema({ ...body, example })).toEqual(example);
+    expect(sampleFromSchema({ enum: ["a", "b"], example: "b" })).toBe("b");
+    expect(sampleFromSchema({ enum: ["a", "b"], example: "c" })).toBe("a");
+  });
+
+  it("combines the branches of allOf", () => {
+    const named = {
+      type: "object",
+      required: ["name"],
+      properties: { name: { type: "string" } },
+    };
+    expect(sampleFromSchema({ allOf: [body, named] })).toEqual({
+      value: 1,
+      name: "example",
+    });
+  });
+});

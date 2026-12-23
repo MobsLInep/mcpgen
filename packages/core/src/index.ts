@@ -50,11 +50,7 @@ export type { CodeInput } from "./parsers/code.js";
 export { detectSource, UnknownSourceError } from "./detect.js";
 
 // Environment diagnostics (Phase 4 — `mcpgen doctor`).
-export {
-  runDoctor,
-  defaultDockerProbe,
-  ANTHROPIC_KEY_VARS,
-} from "./doctor.js";
+export { runDoctor, defaultDockerProbe, ANTHROPIC_KEY_VARS } from "./doctor.js";
 export type {
   DoctorReport,
   DoctorCheck,
@@ -70,7 +66,11 @@ export {
   writeProject,
   fallbackPlan,
 } from "./generate/engine.js";
-export type { GenerateOptions, GeneratedProject, AuthMode } from "./generate/engine.js";
+export type {
+  GenerateOptions,
+  GeneratedProject,
+  AuthMode,
+} from "./generate/engine.js";
 export {
   DEFAULT_MODEL,
   MockLlmClient,
@@ -79,7 +79,12 @@ export {
   resolveApiKey,
   resolveModel,
 } from "./generate/llm.js";
-export type { LlmClient, LlmRequest, LlmResponse, LlmMessage } from "./generate/llm.js";
+export type {
+  LlmClient,
+  LlmRequest,
+  LlmResponse,
+  LlmMessage,
+} from "./generate/llm.js";
 export {
   MemoryResponseStore,
   FileResponseStore,
@@ -127,11 +132,7 @@ export type {
 export { sampleFromSchema, sampleToolInput } from "./verify/sample.js";
 export type { SampleOptions } from "./verify/sample.js";
 export { repairFile } from "./verify/repair.js";
-export type {
-  RepairRequest,
-  RepairPatch,
-  StageName,
-} from "./verify/repair.js";
+export type { RepairRequest, RepairPatch, StageName } from "./verify/repair.js";
 export { renderReport } from "./verify/report.js";
 export type {
   ReportInput,
@@ -141,10 +142,7 @@ export type {
 
 // Security audit — the OWASP secure-MCP checklist as an automated lint
 // (Phase 7). Runs over generated output and over mcpgen's own source.
-export {
-  auditFiles,
-  auditGeneratedProject,
-} from "./security/audit.js";
+export { auditFiles, auditGeneratedProject } from "./security/audit.js";
 export type {
   AuditResult,
   ChecklistItem,
