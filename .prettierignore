@@ -4,3 +4,4 @@
 **/.turbo/**
 **/test/fixtures/**
 pnpm-lock.yaml
+.bench/**
