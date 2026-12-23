@@ -10,15 +10,18 @@ import { dereference, validate } from "@readme/openapi-parser";
 import { parse as parseYaml } from "yaml";
 import {
   type AuthRequirement,
+  type FieldEncoding,
   type HttpMethod,
   type JsonSchema,
   type ParameterCandidate,
   type ParameterLocation,
+  type ParameterStyle,
   type ParseResult,
   type Source,
   type SourceMetadata,
   type ToolCandidate,
   argumentsSchema,
+  parameterLayout,
   sanitizeToolName,
   separateArgNames,
   uniqueName,
@@ -84,11 +87,18 @@ interface Parameter {
   required?: boolean;
   description?: string;
   schema?: JsonSchema;
+  style?: string;
+  explode?: boolean;
+  content?: Record<string, MediaType | undefined>;
+}
+interface MediaType {
+  schema?: JsonSchema;
+  encoding?: Record<string, FieldEncoding>;
 }
 interface RequestBody {
   required?: boolean;
   description?: string;
-  content?: Record<string, { schema?: JsonSchema } | undefined>;
+  content?: Record<string, MediaType | undefined>;
 }
 interface ResponseObject {
   description?: string;
@@ -119,6 +129,54 @@ function schemaFromContent(
     if (value?.schema) return value.schema;
   }
   return undefined;
+}
+
+const STYLES: ReadonlySet<string> = new Set<ParameterStyle>([
+  "form",
+  "simple",
+  "label",
+  "matrix",
+  "spaceDelimited",
+  "pipeDelimited",
+  "deepObject",
+]);
+
+/** How a parameter is written, keeping only what differs from the defaults. */
+function layoutOf(
+  p: Parameter,
+  location: ParameterLocation,
+): Pick<ParameterCandidate, "style" | "explode" | "contentType"> {
+  const contentType = p.schema ? undefined : Object.keys(p.content ?? {})[0];
+  if (contentType) return { contentType };
+  const defaults = parameterLayout({ location });
+  const style = STYLES.has(p.style ?? "")
+    ? (p.style as ParameterStyle)
+    : defaults.style;
+  return {
+    ...(style === defaults.style ? {} : { style }),
+    ...(p.explode === undefined || p.explode === (style === "form")
+      ? {}
+      : { explode: p.explode }),
+  };
+}
+
+/** The body format to send: JSON when offered, then forms, then the rest. */
+function chooseBody(
+  content: Record<string, MediaType | undefined> | undefined,
+): { contentType: string; media: MediaType } | undefined {
+  const rank = (type: string): number =>
+    [
+      /^application\/json\b/i,
+      /[/+]json\b/i,
+      /^multipart\/form-data\b/i,
+      /^application\/x-www-form-urlencoded\b/i,
+    ].findIndex((pattern) => pattern.test(type)) >>> 0; // not found sorts last
+  const [best] = Object.entries(content ?? {})
+    .flatMap(([contentType, media]) =>
+      media?.schema ? [{ contentType, media }] : [],
+    )
+    .sort((a, b) => rank(a.contentType) - rank(b.contentType));
+  return best;
 }
 
 /** Choose the success response schema (2xx, else `default`). */
@@ -190,29 +248,33 @@ function buildTool(
   for (const p of [...pathParams, ...(op.parameters ?? [])]) {
     if (p.name) mergedParams.set(`${p.in ?? "query"}:${p.name}`, p);
   }
-  const declared: ParameterCandidate[] = [...mergedParams.values()].map(
-    (p) => ({
+  const declared: ParameterCandidate[] = [...mergedParams.values()].map((p) => {
+    const location = mapLocation(p.in);
+    return {
       name: p.name as string,
-      location: mapLocation(p.in),
-      required: p.required ?? p.in === "path",
-      schema: p.schema ?? {},
+      location,
+      // A path cannot be built without its parameters, whatever the spec says.
+      required: location === "path" || (p.required ?? false),
+      schema: p.schema ?? Object.values(p.content ?? {})[0]?.schema ?? {},
+      ...layoutOf(p, location),
       ...(p.description ? { description: p.description } : {}),
-    }),
-  );
+    };
+  });
 
-  const bodySchema = schemaFromContent(op.requestBody?.content);
-  const body = bodySchema
-    ? { schema: bodySchema, required: op.requestBody?.required ?? false }
-    : undefined;
-  if (op.requestBody && !bodySchema) {
-    warnings.push("request body present but no JSON schema found");
+  const body = chooseBody(op.requestBody?.content);
+  if (op.requestBody && !body) {
+    warnings.push("request body present but no schema found");
   }
   if (body) {
     declared.push({
       name: "body",
       location: "body",
-      required: body.required,
-      schema: body.schema,
+      required: op.requestBody?.required ?? false,
+      schema: body.media.schema ?? {},
+      ...(/^application\/json$/i.test(body.contentType)
+        ? {}
+        : { contentType: body.contentType }),
+      ...(body.media.encoding ? { encoding: body.media.encoding } : {}),
       ...(op.requestBody?.description
         ? { description: op.requestBody.description }
         : {}),

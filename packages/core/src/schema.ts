@@ -126,3 +126,28 @@ export function isPlainObject(
     [Object.prototype, null].includes(Object.getPrototypeOf(value) as null)
   );
 }
+
+/** Whether a body field holds a file (raw bytes) and not text. */
+export function isFileSchema(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null) return false;
+  const s = schema as JsonSchemaObject;
+  if ((primaryType(s) ?? "string") !== "string") return false;
+  return (
+    s.format === "binary" ||
+    // OpenAPI 3.1 describes a file by its media type alone.
+    (typeof s.contentMediaType === "string" &&
+      s.contentEncoding === undefined &&
+      !/^text\/|json/i.test(s.contentMediaType))
+  );
+}
+
+/** The properties of an object schema, including those from `allOf`. */
+export function allProperties(schema: unknown): Record<string, unknown> {
+  if (typeof schema !== "object" || schema === null) return {};
+  const { properties, allOf } = schema as JsonSchemaObject;
+  return Object.assign(
+    {},
+    ...(Array.isArray(allOf) ? allOf.map(allProperties) : []),
+    properties,
+  ) as Record<string, unknown>;
+}

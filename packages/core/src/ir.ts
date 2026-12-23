@@ -69,6 +69,23 @@ export type ParameterLocation =
   | "body"
   | "arg";
 
+/** How a list or object is laid out as text (the OpenAPI `style`s). */
+export type ParameterStyle =
+  | "form"
+  | "simple"
+  | "label"
+  | "matrix"
+  | "spaceDelimited"
+  | "pipeDelimited"
+  | "deepObject";
+
+/** How one field of a form or multipart body is sent (OpenAPI `encoding`). */
+export interface FieldEncoding {
+  readonly contentType?: string;
+  readonly style?: ParameterStyle;
+  readonly explode?: boolean;
+}
+
 /** A single input parameter of a tool. */
 export interface ParameterCandidate {
   /** Parameter name as the source declares it. */
@@ -87,6 +104,29 @@ export interface ParameterCandidate {
    * {@link argKey}; the API is always sent `name`.
    */
   readonly argName?: string;
+  /** Layout of a list or object; absent means the default for the location. */
+  readonly style?: ParameterStyle;
+  /** Whether a list or object is split up; absent means the style's default. */
+  readonly explode?: boolean;
+  /**
+   * Media type of the value. For a body, absent means `application/json`. For
+   * any other parameter it is only set when the value is a document in itself
+   * (the OpenAPI `content` keyword).
+   */
+  readonly contentType?: string;
+  /** For form and multipart bodies: how individual fields are sent. */
+  readonly encoding?: Readonly<Record<string, FieldEncoding>>;
+}
+
+/** The layout of a parameter with the OpenAPI defaults filled in. */
+export function parameterLayout(
+  parameter: Pick<ParameterCandidate, "location" | "style" | "explode">,
+): { style: ParameterStyle; explode: boolean } {
+  const { location } = parameter;
+  const style =
+    parameter.style ??
+    (location === "path" || location === "header" ? "simple" : "form");
+  return { style, explode: parameter.explode ?? style === "form" };
 }
 
 /** The tool argument that carries a parameter. */

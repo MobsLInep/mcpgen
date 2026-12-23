@@ -15,6 +15,7 @@
 import {
   type JsonSchema,
   type JsonSchemaObject,
+  type ParameterCandidate,
   type ToolCandidate,
   argKey,
 } from "../ir.js";
@@ -134,21 +135,43 @@ export function sampleFromSchema(
   }
 }
 
+/** Which parameters {@link sampleToolInput} fills in. */
+export interface SampleInputOptions {
+  /** Fill in the optional parameters and properties too (default false). */
+  readonly includeOptional?: boolean;
+}
+
+/**
+ * Lists of one item look the same in every style (`ids=a`), so repeat the item
+ * where the style matters.
+ */
+function lengthenList(value: unknown, param: ParameterCandidate): unknown {
+  const { maxItems } = param.schema as JsonSchemaObject;
+  return Array.isArray(value) &&
+    value.length === 1 &&
+    param.location !== "body" &&
+    !(typeof maxItems === "number" && maxItems < 2)
+    ? [value[0], value[0]]
+    : value;
+}
+
 /**
  * Build a safe sample argument object for a tool's smoke call: every required
  * parameter (including a required request body), keyed by the argument name the
- * generated handler reads. Optional parameters are omitted so the call is
- * minimal and always satisfies the registered Zod schema.
+ * generated handler reads. Optional parameters are omitted, so the call is
+ * minimal, unless `includeOptional` asks for all of them. Either way it satisfies
+ * the registered Zod schema.
  */
 export function sampleToolInput(
   candidate: ToolCandidate,
+  { includeOptional = false }: SampleInputOptions = {},
 ): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   for (const param of candidate.parameters) {
-    if (!param.required) continue;
-    args[argKey(param)] = sampleFromSchema(param.schema, {
-      includeOptional: false,
-    });
+    if (!param.required && !includeOptional) continue;
+    const value = sampleFromSchema(param.schema, { includeOptional });
+    if (value === undefined) continue;
+    args[argKey(param)] = includeOptional ? lengthenList(value, param) : value;
   }
   return args;
 }

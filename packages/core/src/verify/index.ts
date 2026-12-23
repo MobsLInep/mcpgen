@@ -3,10 +3,7 @@
  */
 export { verifyProject } from "./verify.js";
 export type { VerifyOptions, VerifyResult, VerifyEvent } from "./verify.js";
-export {
-  NodeToolchain,
-  DRIVER_SOURCE,
-} from "./toolchain.js";
+export { NodeToolchain, DRIVER_SOURCE } from "./toolchain.js";
 export type {
   Toolchain,
   NodeToolchainOptions,
@@ -18,7 +15,12 @@ export type {
   ToolCallResult,
 } from "./toolchain.js";
 export { openApiExampleMock } from "./mock.js";
-export type { MockUpstream, MockUpstreamFactory, UpstreamMock } from "./mock.js";
+export type {
+  MockUpstream,
+  MockUpstreamFactory,
+  RequestProblem,
+  UpstreamMock,
+} from "./mock.js";
 export { sampleFromSchema, sampleToolInput } from "./sample.js";
 export type { SampleOptions } from "./sample.js";
 export { repairFile } from "./repair.js";

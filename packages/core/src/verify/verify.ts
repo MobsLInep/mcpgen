@@ -9,8 +9,9 @@
  *   2. **build**   — type-check / build with the project's own `tsc`.
  *   3. **boot**    — start the server and drive it with a real MCP client,
  *                    asserting `tools/list` matches the planned tool set.
- *   4. **smoke**   — call every tool with a sampled input against a mocked
- *                    upstream and assert each returns a well-formed MCP result.
+ *   4. **smoke**   — call every tool twice with sampled inputs against a mocked
+ *                    upstream, and assert each returns a well-formed MCP result
+ *                    and sends the request the spec describes.
  *
  * On the first failing stage it sends the error plus the offending file back to
  * the model for a focused repair, applies the patch, and re-runs — up to
@@ -26,7 +27,11 @@ import type { GeneratedProject } from "../generate/assemble.js";
 import type { LlmClient } from "../generate/llm.js";
 import type { Plan } from "../generate/plan.js";
 import { emitTelemetry } from "../observability.js";
-import { type MockUpstreamFactory, openApiExampleMock } from "./mock.js";
+import {
+  type MockUpstreamFactory,
+  type RequestProblem,
+  openApiExampleMock,
+} from "./mock.js";
 import { type RepairRequest, type StageName, repairFile } from "./repair.js";
 import {
   type RepairRecord,
@@ -44,7 +49,11 @@ import {
 /** A streamed progress event from the loop. */
 export type VerifyEvent =
   | { readonly type: "pass-start"; readonly pass: number }
-  | { readonly type: "stage-start"; readonly pass: number; readonly stage: StageName }
+  | {
+      readonly type: "stage-start";
+      readonly pass: number;
+      readonly stage: StageName;
+    }
   | {
       readonly type: "stage-result";
       readonly pass: number;
@@ -135,17 +144,21 @@ function offendingFromOutput(
   return undefined;
 }
 
-/** Build the per-tool smoke calls from the plan + IR samples. */
+/**
+ * Build the smoke calls from the plan + IR samples. Each tool is called twice:
+ * with only its required arguments, then with all of them, because an optional
+ * argument can go wrong both when it is sent and when it is left out.
+ */
 function buildCalls(
   plan: Plan,
   candidatesByName: ReadonlyMap<string, ToolCandidate>,
 ): DriverCall[] {
-  return plan.tools.map((planned) => {
+  return plan.tools.flatMap((planned) => {
     const candidate = candidatesByName.get(planned.sourceName);
-    return {
+    return [false, true].map((includeOptional) => ({
       tool: planned.toolName,
-      args: candidate ? sampleToolInput(candidate) : {},
-    };
+      args: candidate ? sampleToolInput(candidate, { includeOptional }) : {},
+    }));
   });
 }
 
@@ -175,25 +188,37 @@ function evalBoot(
   };
 }
 
-/** Evaluate the smoke stage from a driver outcome. */
-function evalSmoke(outcome: DriverOutcome): {
+/** Evaluate the smoke stage: the results, and the requests the mock received. */
+function evalSmoke(
+  outcome: DriverOutcome,
+  requestProblems: readonly RequestProblem[],
+): {
   ok: boolean;
   detail: string;
+  /** Every failure, one per line, for the report and the repair prompt. */
+  failures: string;
   failedTool?: string;
 } {
-  const failed = outcome.toolResults.filter((r) => !r.ok);
+  const failed = [
+    ...outcome.toolResults
+      .filter((r) => !r.ok)
+      .map((r) => ({ tool: r.tool, message: r.message ?? "no result" })),
+    ...requestProblems,
+  ];
+  const count = (items: readonly { tool: string }[]): number =>
+    new Set(items.map((item) => item.tool)).size;
   if (failed.length === 0) {
     return {
       ok: true,
-      detail: `${outcome.toolResults.length} tool(s) returned a well-formed result`,
+      detail: `${count(outcome.toolResults)} tool(s) returned a well-formed result`,
+      failures: "",
     };
   }
   const first = failed[0]!;
   return {
     ok: false,
-    detail: `${failed.length} tool(s) failed; e.g. ${first.tool}: ${
-      first.message ?? "no result"
-    }`,
+    detail: `${count(failed)} tool(s) failed; e.g. ${first.tool}: ${first.message}`,
+    failures: failed.map((f) => `${f.tool}: ${f.message}`).join("\n"),
     failedTool: first.tool,
   };
 }
@@ -244,7 +269,14 @@ export async function verifyProject(
     const started = Date.now();
     const { ok: stageOk, detail, log } = await fn();
     const durationMs = Date.now() - started;
-    emit({ type: "stage-result", pass, stage, ok: stageOk, detail, durationMs });
+    emit({
+      type: "stage-result",
+      pass,
+      stage,
+      ok: stageOk,
+      detail,
+      durationMs,
+    });
     return { stage, ok: stageOk, detail, log, durationMs };
   };
 
@@ -294,9 +326,10 @@ export async function verifyProject(
       let smokeFailedTool: string | undefined;
       if (buildStage.ok) {
         let driverOutcome!: DriverOutcome;
+        let requestProblems: readonly RequestProblem[] = [];
         stages.push(
           await runStage(pass, "boot", async () => {
-            const mock = mockFactory(result, plan);
+            const mock = mockFactory(result, plan, calls);
             const upstream = await mock.start();
             try {
               driverOutcome = await toolchain.runDriver(workDir, {
@@ -307,6 +340,8 @@ export async function verifyProject(
                 },
                 calls,
               });
+              requestProblems =
+                (await upstream.problems?.(driverOutcome)) ?? [];
             } finally {
               await upstream.close();
             }
@@ -320,13 +355,15 @@ export async function verifyProject(
         );
 
         if (stages.at(-1)!.ok) {
-          const smokeEval = evalSmoke(driverOutcome);
+          const smokeEval = evalSmoke(driverOutcome, requestProblems);
           smokeFailedTool = smokeEval.failedTool;
           stages.push(
             await runStage(pass, "smoke", async () => ({
               ok: smokeEval.ok,
               detail: smokeEval.detail,
-              log: driverOutcome.output,
+              log: [smokeEval.failures, driverOutcome.output]
+                .filter(Boolean)
+                .join("\n"),
             })),
           );
         }
@@ -344,7 +381,7 @@ export async function verifyProject(
       const filePath =
         failing.stage === "smoke" && smokeFailedTool
           ? `src/tools/${smokeFailedTool}.ts`
-          : offendingFromOutput(failing.log, files) ?? "src/server.ts";
+          : (offendingFromOutput(failing.log, files) ?? "src/server.ts");
 
       if (!options.client) {
         repairs.push({
@@ -357,7 +394,12 @@ export async function verifyProject(
         break;
       }
 
-      emit({ type: "repair-start", pass, stage: failing.stage, file: filePath });
+      emit({
+        type: "repair-start",
+        pass,
+        stage: failing.stage,
+        file: filePath,
+      });
       const fileContent = files.get(filePath);
       if (fileContent === undefined) {
         repairs.push({
@@ -439,5 +481,13 @@ export async function verifyProject(
     generatedAt: new Date().toISOString(),
   });
 
-  return { ok, passes, repairsApplied, files, stages: finalStages, report, events };
+  return {
+    ok,
+    passes,
+    repairsApplied,
+    files,
+    stages: finalStages,
+    report,
+    events,
+  };
 }
