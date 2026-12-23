@@ -306,11 +306,14 @@ export function isLowConfidence(candidate: ToolCandidate): boolean {
  * runs, and trim. Empty results fall back to `tool`.
  */
 export function sanitizeToolName(raw: string): string {
-  const cleaned = raw
-    .replace(/[^A-Za-z0-9_-]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^[_-]+|[_-]+$/g, "");
-  return cleaned.length > 0 ? cleaned : "tool";
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/_+/g, "_");
+  // Trim with a scan: a regex for the end takes quadratic time on "a-----b".
+  const isEdge = (index: number): boolean => "_-".includes(cleaned[index]!);
+  let start = 0;
+  let end = cleaned.length;
+  while (start < end && isEdge(start)) start += 1;
+  while (end > start && isEdge(end - 1)) end -= 1;
+  return cleaned.slice(start, end) || "tool";
 }
 
 /**

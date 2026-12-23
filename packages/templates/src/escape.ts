@@ -82,7 +82,7 @@ const ESCAPERS: Record<EscapeContext, (value: string) => string> = {
         /\d/.test(m) ? `${m}\\` : `\\${m}`,
       ),
   mdcode: codeSpan,
-  mdcell: (value) => codeSpan(value).replace(/\|/g, "\\|"),
+  mdcell: (value) => codeSpan(value).split("|").join("\\|"),
   // Env-file readers disagree on quoting, so percent-encode anything that could
   // end the value or be expanded by one of them.
   env: (value) =>

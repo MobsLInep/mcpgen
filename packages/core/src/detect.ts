@@ -6,7 +6,7 @@
  * {@link Source}. This is the only place in core that touches the filesystem for
  * dispatch; the parsers themselves accept in-memory content too.
  */
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type { InputKind, Source } from "./ir.js";
 import { codeSource } from "./parsers/code.js";
@@ -59,12 +59,16 @@ function classifyContent(path: string, content: string): InputKind | undefined {
  * corresponding {@link Source}. Directories are always treated as code repos.
  */
 export async function detectSource(path: string): Promise<Source> {
-  const info = await stat(path);
-  if (info.isDirectory()) {
-    return codeSource(path);
+  let content: string;
+  try {
+    content = await readFile(path, "utf8");
+  } catch (error) {
+    // Asking first and reading later could see two different things.
+    if ((error as NodeJS.ErrnoException).code === "EISDIR") {
+      return codeSource(path);
+    }
+    throw error;
   }
-
-  const content = await readFile(path, "utf8");
   const kind = classifyContent(path, content);
   switch (kind) {
     case "openapi":

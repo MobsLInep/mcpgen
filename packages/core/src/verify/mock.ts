@@ -62,17 +62,37 @@ export type MockUpstreamFactory = (
 /** A single matchable upstream route with its canned response. */
 interface Route {
   readonly method: string;
-  readonly regex: RegExp;
+  /** Path template, such as `/pets/{petId}`. */
+  readonly template: string;
   readonly status: number;
   readonly body: unknown;
 }
 
-/** Turn a path template (`/pets/{petId}`) into a matcher for concrete paths. */
-function pathToRegex(template: string): RegExp {
-  const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // `\{name\}` (post-escape) becomes a non-slash segment matcher.
-  const pattern = escaped.replace(/\\\{[^}]+\\\}/g, "[^/]+");
-  return new RegExp(`^${pattern}/?$`);
+/** Whether one path segment fits its template, such as `{id}` or `{a}.json`. */
+function segmentMatches(template: string, segment: string): boolean {
+  // Splitting on a parameter leaves the fixed text around it.
+  const [first = "", ...rest] = template.split(/\{[^{}]*\}/);
+  if (rest.length === 0) return segment === first;
+  if (!segment.startsWith(first)) return false;
+  const last = rest.pop()!;
+  let position = first.length;
+  for (const text of rest) {
+    // Every parameter takes at least one character.
+    const found = segment.indexOf(text, position + 1);
+    if (found === -1) return false;
+    position = found + text.length;
+  }
+  return segment.endsWith(last) && segment.length - last.length > position;
+}
+
+/** Whether a concrete path fits a path template (`/pets/{petId}`). */
+function pathMatches(template: string, path: string): boolean {
+  const wanted = template.split("/");
+  const actual = path.replace(/\/$/, "").split("/");
+  return (
+    wanted.length === actual.length &&
+    wanted.every((segment, i) => segmentMatches(segment, actual[i]!))
+  );
 }
 
 /** Conventional success status for a method (DELETE → 204 No Content). */
@@ -215,7 +235,7 @@ export const openApiExampleMock: MockUpstreamFactory = (
       if (tool.operation.protocol !== "http") continue;
       routes.push({
         method: tool.operation.method,
-        regex: pathToRegex(tool.operation.path),
+        template: tool.operation.path.replace(/\/$/, ""),
         status: statusForMethod(tool.operation.method),
         body: tool.outputSchema
           ? sampleFromSchema(tool.outputSchema, { includeOptional: true })
@@ -241,7 +261,7 @@ export const openApiExampleMock: MockUpstreamFactory = (
             body: Buffer.concat(chunks),
           });
           const route = routes.find(
-            (r) => r.method === method && r.regex.test(path),
+            (r) => r.method === method && pathMatches(r.template, path),
           );
           const status = route?.status ?? 200;
           if (status === 204) {
