@@ -12,14 +12,15 @@ import {
   type AuthRequirement,
   type HttpMethod,
   type JsonSchema,
-  type JsonSchemaObject,
   type ParameterCandidate,
   type ParameterLocation,
   type ParseResult,
   type Source,
   type SourceMetadata,
   type ToolCandidate,
+  argumentsSchema,
   sanitizeToolName,
+  separateArgNames,
   uniqueName,
 } from "../ir.js";
 
@@ -174,26 +175,6 @@ function resolveAuth(
   return out;
 }
 
-/** Build the combined input JSON Schema from parameters + request body. */
-function buildInputSchema(
-  params: ParameterCandidate[],
-  body: { schema: JsonSchema; required: boolean } | undefined,
-): JsonSchema {
-  const properties: JsonSchemaObject = {};
-  const required: string[] = [];
-  for (const p of params) {
-    properties[p.name] = p.schema;
-    if (p.required) required.push(p.name);
-  }
-  if (body) {
-    properties.body = body.schema;
-    if (body.required) required.push("body");
-  }
-  const schema: JsonSchemaObject = { type: "object", properties };
-  if (required.length > 0) schema.required = required;
-  return schema;
-}
-
 function buildTool(
   method: HttpMethod,
   path: string,
@@ -209,7 +190,7 @@ function buildTool(
   for (const p of [...pathParams, ...(op.parameters ?? [])]) {
     if (p.name) mergedParams.set(`${p.in ?? "query"}:${p.name}`, p);
   }
-  const parameters: ParameterCandidate[] = [...mergedParams.values()].map(
+  const declared: ParameterCandidate[] = [...mergedParams.values()].map(
     (p) => ({
       name: p.name as string,
       location: mapLocation(p.in),
@@ -227,7 +208,7 @@ function buildTool(
     warnings.push("request body present but no JSON schema found");
   }
   if (body) {
-    parameters.push({
+    declared.push({
       name: "body",
       location: "body",
       required: body.required,
@@ -237,6 +218,8 @@ function buildTool(
         : {}),
     });
   }
+
+  const parameters = separateArgNames(declared);
 
   const outputSchema = successResponseSchema(op.responses);
 
@@ -258,10 +241,7 @@ function buildTool(
     description,
     operation: { protocol: "http", method, path },
     parameters,
-    inputSchema: buildInputSchema(
-      parameters.filter((p) => p.location !== "body"),
-      body,
-    ),
+    inputSchema: argumentsSchema(parameters),
     ...(outputSchema ? { outputSchema } : {}),
     auth,
     confidence,

@@ -12,7 +12,7 @@
  * it is used when no LLM is available or when the model output stays invalid.
  */
 import { z } from "zod";
-import type { ParameterCandidate, ToolCandidate } from "../ir.js";
+import { type ParameterCandidate, type ToolCandidate, argKey } from "../ir.js";
 import { stringifySchema } from "../schema.js";
 import type { LlmClient, LlmMessage } from "./llm.js";
 import { extractJson } from "./plan.js";
@@ -43,7 +43,8 @@ Contract:
 - "inputShape" is an OBJECT LITERAL that is a Zod raw shape — the value assigned in \`const inputSchema = <inputShape>;\` and passed to MCP \`registerTool\`. Example: { limit: z.number().int().optional(), tags: z.array(z.string()).optional() }. It MUST start with "{" and end with "}". Use only the \`z\` import. For no parameters use {}.
 - "handlerBody" is the body of \`async function handler(args, ctx): Promise<ToolResult>\`. It MUST call the upstream operation through \`ctx.http.request({...})\` and MUST \`return\` an object of the form { content: [{ type: "text", text: ... }], isError?: boolean }.
 - NEVER build URLs by string concatenation. Pass method/path/pathParams/query/body to ctx.http.request; the client encodes them safely.
-- Read inputs from \`args\` (already validated against inputSchema). Do not re-validate.`;
+- Read inputs from \`args\` (already validated against inputSchema). Do not re-validate.
+- Keep every argument name exactly as listed. Where a parameter is "sent as" another name, read the argument under its listed name and send it under the other.`;
 
 /** Map a parameter's JSON Schema to a raw-shape entry (`key: zodExpr`). */
 function shapeEntry(param: ParameterCandidate): string {
@@ -52,7 +53,7 @@ function shapeEntry(param: ParameterCandidate): string {
     expr += `.describe(${JSON.stringify(param.description)})`;
   }
   if (!param.required) expr += ".optional()";
-  return `${propertyKey(param.name)}: ${expr}`;
+  return `${propertyKey(argKey(param))}: ${expr}`;
 }
 
 /** Build the deterministic Zod raw-shape literal for a candidate. */
@@ -62,7 +63,9 @@ export function buildInputShape(candidate: ToolCandidate): string {
   return `{\n${entries.join("\n")}\n}`;
 }
 
-function argRef(name: string): string {
+/** The expression that reads a parameter from `args`. */
+function argRef(param: ParameterCandidate): string {
+  const name = argKey(param);
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
     ? `args.${name}`
     : `args[${JSON.stringify(name)}]`;
@@ -86,30 +89,30 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
     lines.push(`    path: ${JSON.stringify(op.path)},`);
     if (pathParams.length > 0) {
       const entries = pathParams
-        .map((p) => `${propertyKey(p.name)}: ${argRef(p.name)}`)
+        .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
         .join(", ");
       lines.push(`    pathParams: { ${entries} },`);
     }
     if (queryParams.length > 0) {
       const entries = queryParams
-        .map((p) => `${propertyKey(p.name)}: ${argRef(p.name)}`)
+        .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
         .join(", ");
       lines.push(`    query: { ${entries} },`);
     }
     if (headerParams.length > 0) {
       const entries = headerParams
-        .map((p) => `${propertyKey(p.name)}: String(${argRef(p.name)})`)
+        .map((p) => `${propertyKey(p.name)}: String(${argRef(p)})`)
         .join(", ");
       lines.push(`    headers: { ${entries} },`);
     }
     if (bodyParam) {
-      lines.push(`    body: ${argRef(bodyParam.name)},`);
+      lines.push(`    body: ${argRef(bodyParam)},`);
     }
     lines.push("  });");
   } else {
     // GraphQL: best-effort POST of the operation as a query with variables.
     const varEntries = candidate.parameters
-      .map((p) => `${propertyKey(p.name)}: ${argRef(p.name)}`)
+      .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
       .join(", ");
     lines.push("  // GraphQL operation — review this query before deploying.");
     lines.push("  const res = await ctx.http.request({");
@@ -175,10 +178,10 @@ function synthUserMessage(
     `Description: ${planned.description}`,
     `Upstream operation: ${op}`,
     "",
-    "Parameters (name, location, required, JSON Schema):",
+    "Parameters (argument name, location, required, JSON Schema):",
     ...candidate.parameters.map(
       (p) =>
-        `- ${p.name} [${p.location}] ${p.required ? "required" : "optional"}: ${stringifySchema(
+        `- ${argKey(p)} [${p.location}${p.argName ? `, sent as ${JSON.stringify(p.name)}` : ""}] ${p.required ? "required" : "optional"}: ${stringifySchema(
           p.schema,
         )}`,
     ),

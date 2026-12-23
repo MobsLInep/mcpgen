@@ -10,14 +10,14 @@ import { relative } from "node:path";
 import { Node, Project, type CallExpression } from "ts-morph";
 import {
   type HttpMethod,
-  type JsonSchema,
-  type JsonSchemaObject,
   type ParameterCandidate,
   type ParseResult,
   type Source,
   type SourceMetadata,
   type ToolCandidate,
   sanitizeToolName,
+  argumentsSchema,
+  separateArgNames,
   uniqueName,
 } from "../ir.js";
 
@@ -165,20 +165,8 @@ function pathParams(path: string): string[] {
   return [...path.matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1] as string);
 }
 
-function buildInputSchema(params: ParameterCandidate[]): JsonSchema {
-  const properties: JsonSchemaObject = {};
-  const required: string[] = [];
-  for (const p of params) {
-    properties[p.name] = p.schema;
-    if (p.required) required.push(p.name);
-  }
-  const schema: JsonSchemaObject = { type: "object", properties };
-  if (required.length > 0) schema.required = required;
-  return schema;
-}
-
 function routeToTool(route: DetectedRoute, used: Set<string>): ToolCandidate {
-  const params: ParameterCandidate[] = pathParams(route.path).map((name) => ({
+  const declared: ParameterCandidate[] = pathParams(route.path).map((name) => ({
     name,
     location: "path",
     required: true,
@@ -186,7 +174,7 @@ function routeToTool(route: DetectedRoute, used: Set<string>): ToolCandidate {
   }));
   const warnings = [...route.warnings];
   if (WRITE_METHODS.has(route.method)) {
-    params.push({
+    declared.push({
       name: "body",
       location: "body",
       required: false,
@@ -195,6 +183,8 @@ function routeToTool(route: DetectedRoute, used: Set<string>): ToolCandidate {
     });
     warnings.push("request body shape inferred as opaque object");
   }
+
+  const params = separateArgNames(declared);
 
   const name = uniqueName(
     sanitizeToolName(`${route.method.toLowerCase()}_${route.path}`),
@@ -209,7 +199,7 @@ function routeToTool(route: DetectedRoute, used: Set<string>): ToolCandidate {
     description: `${route.method} ${route.path}`,
     operation: { protocol: "http", method: route.method, path: route.path },
     parameters: params,
-    inputSchema: buildInputSchema(params.filter((p) => p.location !== "body")),
+    inputSchema: argumentsSchema(params.filter((p) => p.location !== "body")),
     auth: [],
     confidence,
     provenance: {

@@ -12,7 +12,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { auditGeneratedProject } from "../security/audit.js";
 import { generateProject } from "../generate/engine.js";
-import { sanitizeToolName } from "../ir.js";
+import { argKey, sanitizeToolName } from "../ir.js";
 import { openApiSource } from "./openapi.js";
 
 /** A short, mostly-identifier-ish token (sometimes with hostile characters). */
@@ -144,7 +144,7 @@ describe("openApiSource — parser invariants (property-based)", () => {
             expect(p.required).toBe(true);
             const schema = tool.inputSchema;
             if (typeof schema === "object" && Array.isArray(schema.required)) {
-              expect(schema.required).toContain(p.name);
+              expect(schema.required).toContain(argKey(p));
             }
           }
         }

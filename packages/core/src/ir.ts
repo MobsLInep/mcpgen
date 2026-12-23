@@ -81,6 +81,51 @@ export interface ParameterCandidate {
   readonly schema: JsonSchema;
   /** Human-readable description, when the source provides one. */
   readonly description?: string;
+  /**
+   * The tool argument that carries this parameter, when it cannot be `name`
+   * because another parameter of the operation has the same name. Read it with
+   * {@link argKey}; the API is always sent `name`.
+   */
+  readonly argName?: string;
+}
+
+/** The tool argument that carries a parameter. */
+export function argKey(parameter: ParameterCandidate): string {
+  return parameter.argName ?? parameter.name;
+}
+
+/**
+ * Give parameters that share a name their own argument, such as `id__path` and
+ * `id__query`. The parameters of one tool become the keys of one object, so
+ * without this one of them would silently replace the other.
+ */
+export function separateArgNames(
+  parameters: readonly ParameterCandidate[],
+): ParameterCandidate[] {
+  const count = (name: string): number =>
+    parameters.filter((p) => p.name === name).length;
+  const used = new Set(
+    parameters.map((p) => p.name).filter((name) => count(name) === 1),
+  );
+  return parameters.map((p) =>
+    count(p.name) === 1
+      ? p
+      : { ...p, argName: uniqueName(`${p.name}__${p.location}`, used) },
+  );
+}
+
+/** The JSON Schema of the argument object that carries these parameters. */
+export function argumentsSchema(
+  parameters: readonly ParameterCandidate[],
+): JsonSchema {
+  const required = parameters.filter((p) => p.required).map(argKey);
+  return {
+    type: "object",
+    properties: Object.fromEntries(
+      parameters.map((p) => [argKey(p), p.schema]),
+    ),
+    ...(required.length > 0 ? { required } : {}),
+  };
 }
 
 /**

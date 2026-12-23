@@ -12,7 +12,12 @@
  * Sampling is fully deterministic (no randomness): the same schema always yields
  * the same value, which keeps verification runs reproducible.
  */
-import type { JsonSchema, JsonSchemaObject, ToolCandidate } from "../ir.js";
+import {
+  type JsonSchema,
+  type JsonSchemaObject,
+  type ToolCandidate,
+  argKey,
+} from "../ir.js";
 import { EMPTY_PATH, type SchemaPath, enter } from "../schema.js";
 
 /** Options that steer how a value is sampled. */
@@ -120,7 +125,7 @@ export function sampleFromSchema(
 
 /**
  * Build a safe sample argument object for a tool's smoke call: every required
- * parameter (including a required request body), keyed by the parameter name the
+ * parameter (including a required request body), keyed by the argument name the
  * generated handler reads. Optional parameters are omitted so the call is
  * minimal and always satisfies the registered Zod schema.
  */
@@ -130,7 +135,7 @@ export function sampleToolInput(
   const args: Record<string, unknown> = {};
   for (const param of candidate.parameters) {
     if (!param.required) continue;
-    args[param.name] = sampleFromSchema(param.schema, {
+    args[argKey(param)] = sampleFromSchema(param.schema, {
       includeOptional: false,
     });
   }
