@@ -128,6 +128,9 @@ export function extractJson(text: string): string {
   throw new Error("unbalanced JSON object in response");
 }
 
+/** Names that a tool file cannot have: `src/tools/index.ts` lists the tools. */
+export const RESERVED_TOOL_NAMES: readonly string[] = ["index"];
+
 /** Validate raw model text into a {@link Plan} against the IR. */
 function parsePlan(text: string, candidateNames: Set<string>): Plan {
   let json: unknown;
@@ -143,7 +146,7 @@ function parsePlan(text: string, candidateNames: Set<string>): Plan {
     throw new PlanValidationError(parsed.error.issues[0]?.message ?? "schema");
   }
 
-  const used = new Set<string>();
+  const used = new Set(RESERVED_TOOL_NAMES);
   const tools: PlannedTool[] = parsed.data.tools.map((t) => {
     if (!candidateNames.has(t.sourceName)) {
       throw new PlanValidationError(

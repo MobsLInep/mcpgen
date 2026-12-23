@@ -16,7 +16,7 @@ import type { AuthMode, GeneratedProject } from "./assemble.js";
 import { assembleProject } from "./assemble.js";
 import type { LlmClient } from "./llm.js";
 import type { Plan } from "./plan.js";
-import { runPlan } from "./plan.js";
+import { RESERVED_TOOL_NAMES, runPlan } from "./plan.js";
 import { synthesizeTool } from "./synthesize.js";
 
 export type { GeneratedProject, AuthMode } from "./assemble.js";
@@ -41,7 +41,7 @@ export class NoOperationsError extends Error {
 
 /** Build a deterministic plan from the IR (no LLM). */
 export function fallbackPlan(result: ParseResult): Plan {
-  const used = new Set<string>();
+  const used = new Set(RESERVED_TOOL_NAMES);
   const tools = result.tools.map((candidate) => ({
     sourceName: candidate.name,
     toolName: uniqueName(sanitizeToolName(candidate.name), used),
