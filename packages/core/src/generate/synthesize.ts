@@ -133,6 +133,7 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
     const pathParams = byLocation("path");
     const queryParams = [...byLocation("query"), ...byLocation("arg")];
     const headerParams = byLocation("header");
+    const cookieParams = byLocation("cookie");
     const bodyParam = candidate.parameters.find((p) => p.location === "body");
 
     lines.push("  const res = await ctx.http.request({");
@@ -155,6 +156,12 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
         .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
         .join(", ");
       lines.push(`    headers: { ${entries} },`);
+    }
+    if (cookieParams.length > 0) {
+      const entries = cookieParams
+        .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
+        .join(", ");
+      lines.push(`    cookies: { ${entries} },`);
     }
     const special = layouts(candidate.parameters);
     if (Object.keys(special).length > 0) {

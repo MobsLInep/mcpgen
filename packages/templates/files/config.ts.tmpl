@@ -10,8 +10,8 @@
 export interface AuthScheme {
   readonly kind: "apiKey" | "bearer" | "basic" | "none";
   /** For apiKey schemes: where the value is placed. */
-  readonly in?: "header" | "query";
-  /** For apiKey schemes: the header/query parameter name. */
+  readonly in?: "header" | "query" | "cookie";
+  /** For apiKey schemes: the header, query parameter or cookie name. */
   readonly name?: string;
   /** Environment variable holding the secret. */
   readonly envVar: string;

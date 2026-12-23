@@ -51,7 +51,7 @@ export interface GeneratedProject {
 /** A credential scheme emitted into the generated `config.ts`. */
 interface AuthScheme {
   kind: "apiKey" | "bearer" | "basic";
-  in?: "header" | "query";
+  in?: "header" | "query" | "cookie";
   name?: string;
   envVar: string;
   /** Note for docs. Holds spec text: escape it for the file it goes into. */
@@ -69,7 +69,7 @@ function schemeFromRequirement(req: AuthRequirement): AuthScheme | undefined {
   switch (req.scheme) {
     case "apiKey": {
       const name = req.name ?? "X-API-Key";
-      const location = req.location === "query" ? "query" : "header";
+      const location = req.location ?? "header";
       return {
         kind: "apiKey",
         in: location,

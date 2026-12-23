@@ -32,6 +32,8 @@ export interface HttpRequestSpec {
   readonly query?: Record<string, unknown>;
   /** Header parameters (undefined values are dropped). */
   readonly headers?: Record<string, unknown>;
+  /** Cookie parameters (undefined values are dropped). */
+  readonly cookies?: Record<string, unknown>;
   /** Lists and objects that are not laid out in the default way. */
   readonly layouts?: Partial<Record<ParameterPlace, Record<string, Layout>>>;
   /** Request body, written in the format that `contentType` names. */

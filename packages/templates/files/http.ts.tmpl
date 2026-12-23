@@ -119,6 +119,7 @@ function applyAuth(
   scheme: AuthScheme,
   headers: Headers,
   query: Record<string, unknown>,
+  cookies: Record<string, unknown>,
 ): void {
   const secret = scheme.envVar ? process.env[scheme.envVar] : undefined;
   if (!secret) return; // credential not provided; request proceeds unauthenticated
@@ -126,6 +127,8 @@ function applyAuth(
     case "apiKey":
       if (scheme.in === "query" && scheme.name) {
         query[scheme.name] = secret;
+      } else if (scheme.in === "cookie" && scheme.name) {
+        cookies[scheme.name] = secret;
       } else if (scheme.name) {
         headers.set(scheme.name, secret);
       }
@@ -254,7 +257,17 @@ export function createHttpClient(config: Config): HttpClient {
       }
       const query: Record<string, unknown> = { ...spec.query };
 
-      for (const scheme of config.auth) applyAuth(scheme, headers, query);
+      const cookies: Record<string, unknown> = { ...spec.cookies };
+
+      for (const scheme of config.auth) {
+        applyAuth(scheme, headers, query, cookies);
+      }
+      const cookie = Object.entries(cookies)
+        .flatMap(([name, value]) =>
+          writePairs(name, value, spec.layouts?.cookie?.[name]),
+        )
+        .join("; ");
+      if (cookie) headers.set("Cookie", cookie);
 
       const path = fillPath(
         spec.path,
