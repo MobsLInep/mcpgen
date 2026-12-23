@@ -65,7 +65,7 @@ export interface Layout {
 }
 
 /** How one field of a form or multipart body is sent. */
-export interface BodyField {
+export interface BodyField extends Layout {
   /** The field is a file: see {@link FileInput}. */
   readonly file?: boolean;
   /** Media type of a multipart part. */

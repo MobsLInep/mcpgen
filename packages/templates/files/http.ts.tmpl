@@ -15,17 +15,6 @@ import type {
   Layout,
 } from "./runtime.js";
 
-function fillPath(template: string, params: Record<string, unknown>): string {
-  return template.replace(/\{([^}]+)\}/g, (_match, rawKey: string) => {
-    const key = rawKey.trim();
-    const value = params[key];
-    if (value === undefined || value === null) {
-      throw new Error(`Missing path parameter: ${key}`);
-    }
-    return encodeURIComponent(String(value));
-  });
-}
-
 /** Text of one value. Lists and objects have no text form, so they become JSON. */
 function toText(value: unknown): string {
   return typeof value === "object" && value !== null
@@ -54,7 +43,62 @@ function writePairs(name: string, value: unknown, layout: Layout = {}): string[]
       ? value.map((item) => pair(name, item))
       : [pair(name, ...value)];
   }
+  if (typeof value === "object") {
+    const entries = Object.entries(value);
+    if (style === "deepObject") {
+      return entries.map(([key, item]) => pair(`${name}[${key}]`, item));
+    }
+    return explode
+      ? entries.map(([key, item]) => pair(key, item))
+      : [pair(name, ...entries.flat())];
+  }
   return [pair(name, value)];
+}
+
+/** Write one path segment or header value. */
+function writeInline(
+  name: string,
+  value: unknown,
+  layout: Layout = {},
+  encode: (text: string) => string = String,
+): string {
+  const { style = "simple", explode = false } = layout;
+  const text = (item: unknown): string => encode(toText(item));
+  if (style === "content") return text(value);
+  const isObject =
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  let items = [value].flat().map(text);
+  if (isObject) {
+    const entries = Object.entries(value);
+    items = explode
+      ? entries.map(([key, item]) => `${encode(key)}=${text(item)}`)
+      : entries.flat().map(text);
+  }
+  if (style === "label") return `.${items.join(explode ? "." : ",")}`;
+  if (style === "matrix") {
+    if (!explode) return `;${encode(name)}=${items.join(",")}`;
+    const named = isObject
+      ? items
+      : items.map((item) => `${encode(name)}=${item}`);
+    return named.map((item) => `;${item}`).join("");
+  }
+  return items.join(",");
+}
+
+function fillPath(
+  template: string,
+  params: Record<string, unknown>,
+  layouts: Record<string, Layout> = {},
+): string {
+  const path = template.replace(/\{([^}]+)\}/g, (_match, rawKey: string) => {
+    const key = rawKey.trim();
+    const value = params[key];
+    if (value === undefined || value === null) {
+      throw new Error(`Missing path parameter: ${key}`);
+    }
+    return writeInline(key, value, layouts[key], encodeURIComponent);
+  });
+  return path;
 }
 
 function buildQuery(
@@ -175,12 +219,16 @@ function encodeBody(spec: HttpRequestSpec): {
       return encodeMultipart(body, bodyFields);
     }
     if (/^application\/x-www-form-urlencoded\b/i.test(contentType)) {
-      const data = formFields(body)
-        .map(([name, value]) =>
-          [name, toText(value)].map(encodeURIComponent).join("="),
-        )
-        .join("&");
-      return { data, contentType };
+      const pairs = Object.entries(body).flatMap(([name, value]) => {
+        const field = bodyFields[name];
+        // Without a style, each list item is a field and an object is JSON.
+        return field?.style !== undefined || field?.explode !== undefined
+          ? writePairs(name, value, field)
+          : formFields({ [name]: value }).flatMap(([key, item]) =>
+              writePairs(key, item, { style: "content" }),
+            );
+      });
+      return { data: pairs.join("&"), contentType };
     }
   }
   return { data: readFileInput(body).bytes, contentType };
@@ -194,14 +242,21 @@ export function createHttpClient(config: Config): HttpClient {
       for (const [name, value] of Object.entries(spec.headers ?? {})) {
         // An optional header that was not given must not be sent at all.
         if (value !== undefined && value !== null) {
-          headers.set(name, String(value));
+          headers.set(
+            name,
+            writeInline(name, value, spec.layouts?.header?.[name]),
+          );
         }
       }
       const query: Record<string, unknown> = { ...spec.query };
 
       for (const scheme of config.auth) applyAuth(scheme, headers, query);
 
-      const path = fillPath(spec.path, spec.pathParams ?? {});
+      const path = fillPath(
+        spec.path,
+        spec.pathParams ?? {},
+        spec.layouts?.path,
+      );
       const url = `${config.baseUrl}${path}${buildQuery(query, spec.layouts?.query)}`;
 
       const init: RequestInit = { method: spec.method, headers };

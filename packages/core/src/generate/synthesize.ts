@@ -66,10 +66,9 @@ function bodyFields(param: ParameterCandidate): Record<string, object> {
       // `encoding` may list several types or a range; a part has exactly one.
       const type = param.encoding?.[name]?.contentType?.split(",")[0]?.trim();
       const contentType = isUpload && !type?.includes("*") ? type : undefined;
-      return [
-        name,
-        { ...(file ? { file } : {}), ...(contentType ? { contentType } : {}) },
-      ] as const;
+      const { style, explode } = (!isUpload && param.encoding?.[name]) || {};
+      const field = { file: file || undefined, contentType, style, explode };
+      return [name, JSON.parse(JSON.stringify(field)) as object] as const;
     },
   );
   return Object.fromEntries(

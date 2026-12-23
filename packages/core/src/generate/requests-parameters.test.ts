@@ -4,12 +4,7 @@
  * FastMCP 4.2.11 sends the same parameters.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import {
-  type SentRequest,
-  document,
-  operation,
-  send,
-} from "../../test/helpers/send.js";
+import { document, operation, send } from "../../test/helpers/send.js";
 
 const string = { type: "string" };
 const array = { type: "array", items: string };
@@ -86,5 +81,124 @@ function table(name: string, cases: readonly Case[], location = "query") {
 
 table("query lists", lists);
 
-export type { SentRequest };
-export { color, object };
+const deep = { style: "deepObject", explode: true };
+table("query objects", [
+  ["object, default", { schema: object }, color, "?R=100&G=x%20y"],
+  [
+    "object, explode: false",
+    { schema: object, explode: false },
+    color,
+    "?q=R,100,G,x%20y",
+  ],
+  [
+    "object, deepObject",
+    { schema: object, ...deep },
+    color,
+    "?q%5BR%5D=100&q%5BG%5D=x%20y",
+  ],
+  // OpenAPI does not define nested values; FastMCP sends them as JSON.
+  [
+    "nested object",
+    { schema: { type: "object" } },
+    { a: { b: 1 }, l: ["x"] },
+    `?a=${encodeURIComponent('{"b":1}')}&l=${encodeURIComponent('["x"]')}`,
+  ],
+  [
+    "nested object, deepObject",
+    { schema: { type: "object" }, ...deep },
+    { a: { b: 1 } },
+    `?q%5Ba%5D=${encodeURIComponent('{"b":1}')}`,
+  ],
+  [
+    "list of objects",
+    { schema: { type: "array", items: { type: "object" } } },
+    [{ a: 1 }],
+    `?q=${encodeURIComponent('{"a":1}')}`,
+  ],
+  [
+    "JSON document",
+    { content: { "application/json": { schema: { type: "object" } } } },
+    { a: [1] },
+    `?q=${encodeURIComponent('{"a":[1]}')}`,
+  ],
+]);
+
+const styled = (style: string, explode: boolean, schema: object) => ({
+  schema,
+  style,
+  explode,
+});
+table(
+  "path parameters",
+  [
+    ["text", { schema: string }, "a/b c", "/a%2Fb%20c"],
+    ["list", { schema: array }, ["a", "b,c"], "/a,b%2Cc"],
+    ["object", { schema: object }, color, "/R,100,G,x%20y"],
+    [
+      "object, explode: true",
+      styled("simple", true, object),
+      color,
+      "/R=100,G=x%20y",
+    ],
+    ["label list", styled("label", false, array), ["a", "b"], "/.a,b"],
+    ["label list, split", styled("label", true, array), ["a", "b"], "/.a.b"],
+    [
+      "label object, split",
+      styled("label", true, object),
+      color,
+      "/.R=100.G=x%20y",
+    ],
+    ["matrix text", styled("matrix", false, string), "a", "/;q=a"],
+    ["matrix list", styled("matrix", false, array), ["a", "b"], "/;q=a,b"],
+    [
+      "matrix list, split",
+      styled("matrix", true, array),
+      ["a", "b"],
+      "/;q=a;q=b",
+    ],
+    [
+      "matrix object, split",
+      styled("matrix", true, object),
+      color,
+      "/;R=100;G=x%20y",
+    ],
+  ],
+  "path",
+);
+
+describe("other places that take objects", () => {
+  it("follows the encoding object of a form", async () => {
+    const schema = {
+      type: "object",
+      properties: { tags: array, nested: object, plain: object },
+    };
+    const encoding = {
+      tags: { style: "form", explode: false },
+      nested: { style: "deepObject", explode: true },
+    };
+    const content = {
+      "application/x-www-form-urlencoded": { schema, encoding },
+    };
+    const spec = document(
+      operation("form", { requestBody: { content } }, "post"),
+    );
+    const body = { tags: ["x", "y"], nested: { R: 1 }, plain: { R: 2 } };
+    const [sent] = await send(spec, [{ tool: "form", args: { body } }]);
+    expect(sent).toMatchObject({
+      body: "tags=x,y&nested%5BR%5D=1&plain=%7B%22R%22%3A2%7D",
+    });
+  });
+
+  it("writes an object header", async () => {
+    const parameters = [
+      { name: "X-A", in: "header", schema: object },
+      { name: "X-B", in: "header", explode: true, schema: object },
+    ];
+    const [sent] = await send(document(operation("op", { parameters })), [
+      { tool: "op", args: { "X-A": color, "X-B": color } },
+    ]);
+    expect(sent).toMatchObject({
+      headers: { "x-a": "R,100,G,x y", "x-b": "R=100,G=x y" },
+    });
+  });
+});
