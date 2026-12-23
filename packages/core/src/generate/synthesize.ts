@@ -138,7 +138,11 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
 
     lines.push("  const res = await ctx.http.request({");
     lines.push(`    method: ${JSON.stringify(op.method)},`);
-    lines.push(`    path: ${JSON.stringify(op.path)},`);
+    // Code sources write parameters as `:name`; the client fills in `{name}`.
+    const path = op.path.replace(/:(\w+)/g, (slot, name: string) =>
+      pathParams.some((p) => p.name === name) ? `{${name}}` : slot,
+    );
+    lines.push(`    path: ${JSON.stringify(path)},`);
     if (pathParams.length > 0) {
       const entries = pathParams
         .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)

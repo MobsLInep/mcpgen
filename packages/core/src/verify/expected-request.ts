@@ -203,14 +203,14 @@ export function expectedRequest(
   const body = at("body").find(({ value }) => value !== undefined);
   return {
     method: op.method,
-    path: op.path
-      .split("/")
-      .map((segment) =>
-        segment.replace(
-          /\{([^}]+)\}/g,
-          (slot, name: string) => pathValues.get(name) ?? slot,
-        ),
+    path: op.path.split("/").map((segment) =>
+      // `{name}` in specs, `:name` in routes found in code.
+      segment.replace(
+        /\{([^{}]+)\}|:(\w+)/g,
+        (slot, braced?: string, colon?: string) =>
+          pathValues.get(braced ?? colon ?? "") ?? slot,
       ),
+    ),
     query: at("query", "arg").flatMap(({ p, value }) =>
       pairParameter(p, value),
     ),
