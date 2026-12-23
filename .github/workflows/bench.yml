@@ -1,0 +1,53 @@
+name: Real API benchmark
+
+# Generates, builds and calls a server for 40 real OpenAPI specs (pinned in
+# bench/real-apis.json). Too slow and network-heavy for every push, so it runs
+# weekly and on demand. Fails when fewer specs pass than the saved minimum.
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: 40 real APIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI
+        run: pnpm turbo run build --filter=mcpgenx
+
+      - name: Run the benchmark
+        run: node scripts/bench-real-apis.mjs
+
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: |
+            .bench/results.json
+            .bench/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
