@@ -77,6 +77,26 @@ function bodyFields(param: ParameterCandidate): Record<string, object> {
   );
 }
 
+/** The `layouts` of a request, keeping only what differs from the defaults. */
+function layouts(
+  parameters: readonly ParameterCandidate[],
+): Record<string, Record<string, object>> {
+  const out: Record<string, Record<string, object>> = {};
+  for (const { name, location, style, explode, contentType } of parameters) {
+    if (location === "body") continue;
+    const layout = contentType
+      ? { style: "content" }
+      : {
+          ...(style === undefined ? {} : { style }),
+          ...(explode === undefined ? {} : { explode }),
+        };
+    if (Object.keys(layout).length > 0) {
+      (out[location] ??= {})[name] = layout;
+    }
+  }
+  return out;
+}
+
 /** Map a parameter's JSON Schema to a raw-shape entry (`key: zodExpr`). */
 function shapeEntry(param: ParameterCandidate): string {
   const files = param.location === "body" && !isJsonBody(param);
@@ -136,6 +156,10 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
         .map((p) => `${propertyKey(p.name)}: ${argRef(p)}`)
         .join(", ");
       lines.push(`    headers: { ${entries} },`);
+    }
+    const special = layouts(candidate.parameters);
+    if (Object.keys(special).length > 0) {
+      lines.push(`    layouts: ${JSON.stringify(special)},`);
     }
     if (bodyParam) {
       lines.push(`    body: ${argRef(bodyParam)},`);

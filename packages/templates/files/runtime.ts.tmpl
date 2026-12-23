@@ -28,16 +28,40 @@ export interface HttpRequestSpec {
   readonly path: string;
   /** Values for `{name}` placeholders in `path` (each is encodeURIComponent-ed). */
   readonly pathParams?: Record<string, unknown>;
-  /** Query parameters (undefined values are dropped; arrays repeat the key). */
+  /** Query parameters (undefined values are dropped). */
   readonly query?: Record<string, unknown>;
   /** Header parameters (undefined values are dropped). */
   readonly headers?: Record<string, unknown>;
+  /** Lists and objects that are not laid out in the default way. */
+  readonly layouts?: Partial<Record<ParameterPlace, Record<string, Layout>>>;
   /** Request body, written in the format that `contentType` names. */
   readonly body?: unknown;
   /** Media type of the body (default `application/json`). */
   readonly contentType?: string;
   /** For form and multipart bodies: fields that need more than plain text. */
   readonly bodyFields?: Record<string, BodyField>;
+}
+
+/** Where a parameter with a {@link Layout} goes. */
+export type ParameterPlace = "path" | "query" | "header" | "cookie";
+
+/** How a list or object is written as text: OpenAPI's `style` and `explode`. */
+export interface Layout {
+  /**
+   * An OpenAPI style, or `content` for a value written as one JSON document.
+   * Defaults to `form` for query and cookie parameters, `simple` for others.
+   */
+  readonly style?:
+    | "form"
+    | "simple"
+    | "label"
+    | "matrix"
+    | "spaceDelimited"
+    | "pipeDelimited"
+    | "deepObject"
+    | "content";
+  /** Whether each item gets its own `name=value` (default: only for `form`). */
+  readonly explode?: boolean;
 }
 
 /** How one field of a form or multipart body is sent. */
