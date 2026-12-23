@@ -8,7 +8,7 @@
  * `z.unknown()` rather than guessing.
  */
 import type { JsonSchema, JsonSchemaObject } from "../ir.js";
-import { EMPTY_PATH, type SchemaPath, enter } from "../schema.js";
+import { EMPTY_PATH, type SchemaPath, enter, scalarEnum } from "../schema.js";
 
 /** Escape a string for embedding in a double-quoted TS literal. */
 function quote(text: string): string {
@@ -36,8 +36,8 @@ export function jsonSchemaToZod(
   if (path.has(schema)) return "z.unknown()";
   const inside = enter(path, schema);
 
-  const enumValues = schema.enum;
-  if (Array.isArray(enumValues) && enumValues.length > 0) {
+  const enumValues = scalarEnum(schema);
+  if (enumValues) {
     if (enumValues.every((v) => typeof v === "string")) {
       return `z.enum([${enumValues.map((v) => quote(v as string)).join(", ")}])`;
     }

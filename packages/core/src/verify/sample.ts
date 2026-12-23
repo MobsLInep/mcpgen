@@ -18,7 +18,7 @@ import {
   type ToolCandidate,
   argKey,
 } from "../ir.js";
-import { EMPTY_PATH, type SchemaPath, enter } from "../schema.js";
+import { EMPTY_PATH, type SchemaPath, enter, scalarEnum } from "../schema.js";
 
 /** Options that steer how a value is sampled. */
 export interface SampleOptions {
@@ -74,7 +74,8 @@ export function sampleFromSchema(
   if ("example" in s && s.example !== undefined) return s.example;
   if ("default" in s && s.default !== undefined) return s.default;
   if ("const" in s) return s.const;
-  if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
+  const enumValues = scalarEnum(s);
+  if (enumValues) return enumValues[0];
 
   // Composition keywords: sample the first branch that has a sample.
   for (const key of ["allOf", "oneOf", "anyOf"] as const) {
