@@ -6,7 +6,7 @@
 
 Point it at an **OpenAPI spec**, a **GraphQL schema**, or a **code repo** — get a
 working, typed, deployable [Model Context Protocol](https://modelcontextprotocol.io)
-server back. Verified to run, not just generated.
+server back. Each server is built, started and called before you get it.
 
 [![CI](https://github.com/MobsLInep/mcpgen/actions/workflows/ci.yml/badge.svg)](https://github.com/MobsLInep/mcpgen/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/MobsLInep/mcpgen/actions/workflows/codeql.yml/badge.svg)](https://github.com/MobsLInep/mcpgen/actions/workflows/codeql.yml)
@@ -37,12 +37,37 @@ agent can't call any of it.
 That work is mechanical, error-prone, and **already described by your API's own
 spec**. mcpgen reads the spec and does it for you — the way it should be done:
 every input Zod-validated, every upstream URL built safely, credentials from the
-environment, and a security posture that follows the OWASP secure-MCP checklist
-out of the box.
+environment, and an automated check against the OWASP secure-MCP checklist.
 
-And it doesn't just emit code and hope. mcpgen **installs, builds, boots, and
-smoke-tests** every server it generates — repairing failures with the model —
-so what you get is proven to run.
+It also tests what it generates. mcpgen **installs, builds and boots** every
+server, calls each tool twice against a mock API, and compares every request
+with what your spec describes. With an API key, the model repairs failures.
+
+## Does it work on real APIs?
+
+Measured on 23 December 2026, without an API key, on random OpenAPI 3 specs from
+[APIs-guru](https://github.com/APIs-guru/openapi-directory):
+
+|                                      | mcpgen 0.1.0 |   mcpgen 0.1.1 |
+| ------------------------------------ | -----------: | -------------: |
+| Working server, 40 specs             |     22 of 40 |   **39 of 40** |
+| Operations that send a wrong request | 660 of 3,763 | **0 of 3,763** |
+| Working server, 40 other specs       | not measured |   **40 of 40** |
+| Wrong requests, those 40 other specs | not measured | **0 of 1,372** |
+
+0.1.0 could not build 18 of the first 40, so its wrong requests were counted with
+those crashes fixed. The first 40 were used to find and fix the bugs, so the 40 others are the fairer
+number. The one spec that fails has no endpoints. "Wrong" is judged by mcpgen's
+own mock API, not by the real ones; 7,273 of 7,320 requests also matched what
+[FastMCP](https://github.com/jlowin/fastmcp) 4.2.11 sends. What the audit found
+is in [`docs/incidents.md`](./docs/incidents.md). Run it yourself:
+
+```bash
+pnpm build && node scripts/bench-real-apis.mjs
+```
+
+What this does not cover: responses from real APIs, GraphQL and code sources, and
+servers written with an API key. A large API still gets one tool per endpoint.
 
 ## Quickstart
 
@@ -69,16 +94,16 @@ Prefer to be walked through it? `npx mcpgenx init` is a guided wizard.
   and Express/Fastify code all normalize to a shared IR.
 - **Typed & validated** — Zod-validated inputs, one safe `http.ts` request
   builder, env-sourced credentials. No raw string interpolation into URLs.
-- **Self-verifying** — install → build → boot → smoke-test against a mocked
-  upstream, with model-driven self-repair on failure.
-- **Deploy-ready** — every server ships a Dockerfile, Compose, and Fly /
+- **Self-verifying** — install → build → boot → call every tool twice against a
+  mock API that checks each request, with model-driven repair on failure.
+- **Deploy configs** — every server ships a Dockerfile, Compose, and Fly /
   Render / Railway configs, plus a `/healthz` probe.
 - **Connects everywhere** — copy-paste config for Claude Desktop, Cursor, and
   VS Code is generated into each server's README.
-- **Secure by default** — generated code passes an automated OWASP secure-MCP
+- **Security checks** — text from a spec is escaped everywhere, and generated code passes an automated OWASP secure-MCP
   audit; mcpgen's own source is linted by the same rules.
 - **Works offline** — no API key? Generation falls back to a deterministic,
-  IR-only path so you always get a buildable server.
+  IR-only path.
 - **CLI + Web** — a polished `mcpgen` CLI and a paste-and-download web UI.
 
 ## How it works
@@ -92,7 +117,7 @@ Prefer to be walked through it? `npx mcpgenx init` is a guided wizard.
 
 Parsing is deterministic and LLM-free; the model proposes the tool set and writes
 handler bodies (with a deterministic fallback); assembly renders real templates;
-and verification proves the result runs. See
+and verification builds, starts and calls the result. See
 **[Concepts](https://mcpgen-cli.vercel.app/concepts)** and
 **[Architecture](https://mcpgen-cli.vercel.app/architecture)**.
 
@@ -103,7 +128,7 @@ and verification proves the result runs. See
 | Time to first server       | hours per API               | one command                           |
 | Tool schema per endpoint   | write & maintain by hand    | generated from the spec               |
 | Input validation           | you write the Zod           | Zod for every input, always           |
-| Auth & URL building        | easy to get subtly wrong    | one safe, audited path                |
+| Auth & URL building        | easy to get subtly wrong    | one shared, tested path               |
 | "Does it actually run?"    | find out in your agent      | install·build·boot·smoke-tested first |
 | Deploy config              | DIY Dockerfile/Compose/Fly… | shipped in the box                    |
 | Security baseline          | up to you                   | OWASP secure-MCP audit by default     |
@@ -138,7 +163,8 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) and, for the full architecture record
 
 ## Roadmap
 
-mcpgen v0.1.0 generates production-ready TypeScript MCP servers today. Next up:
+mcpgen generates TypeScript MCP servers. Review a generated server before you
+rely on it (each one ships a `SECURITY.md` with a checklist). Next up:
 
 - **Stateless Streamable HTTP** for the [2025-06-18 / 2026-07-28 MCP spec](https://modelcontextprotocol.io) — horizontally scalable, no per-session server state.
 - **Python / FastMCP output** — generate a [FastMCP](https://github.com/jlowin/fastmcp) server alongside the TypeScript one.

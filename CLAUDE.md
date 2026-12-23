@@ -297,6 +297,29 @@ auth,deploying}`), Connect to a client (Claude Desktop/Cursor/VS Code),
   checklist in `docs/launch.md`. The demo asset is a hand-written SVG terminal;
   replace it with a real asciinema GIF before posting (see `docs/launch.md`).
 
+- **0.1.1 — Works on real APIs (done).** An audit on 40 real specs found that text
+  from a spec could run as code, that 18 specs gave no working server, and that
+  verification accepted wrong requests. What to know when changing this code:
+  - **Templates.** Every slot names its context (`{{NAME:ts}}`), and
+    `packages/templates/src/escape.ts` escapes for it. `:code` slots take only
+    `rawCode()` values; adding one means updating `RAW_SLOTS` in
+    `adversarial.test.ts`. Never paste spec text into a string in `assemble.ts`
+    without `escapeFor`.
+  - **Schemas can be cyclic** after dereferencing. Walk them with the path helpers
+    in `packages/core/src/schema.ts`, and print them with `stringifySchema`.
+  - **Arguments** are read with `argKey(param)`, not `param.name`: names that occur
+    in two places become `id__path` and `id__query`.
+  - **Requests.** The IR carries `style`, `explode`, `contentType` and `encoding`.
+    `http.ts.tmpl` writes the request, and `verify/expected-request.ts` works out
+    the same request independently. Do not share code between the two: a shared
+    mistake would pass verification.
+  - **Tests** build and start real servers offline through
+    `packages/core/test/helpers/` and the private `packages/test-runtime` package,
+    whose versions must match `package.json.tmpl`.
+  - **Benchmark.** `scripts/bench-real-apis.mjs` runs the CLI on the specs in
+    `bench/real-apis.json` (weekly in `bench.yml`). `docs/incidents.md` explains
+    every bug.
+
 > When starting a new phase, update this section and the locked-stack table if a
 > decision genuinely changes — don't let the docs drift from the code.
 
@@ -311,4 +334,5 @@ Phase 7 adds two more gates (also run in CI):
 ```bash
 pnpm test:coverage   # enforces engine + verify coverage thresholds
 pnpm security:lint   # OWASP secure-MCP audit over generated output + own source (needs a prior build)
+node scripts/bench-real-apis.mjs   # 40 real specs, about 3 minutes, needs network and a prior build
 ```
