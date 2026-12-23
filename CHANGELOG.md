@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.1] — unreleased
+## [0.1.1] — 2026-12-23
 
 **Upgrade if you generate servers from specs you do not control.** In 0.1.0, text
 in a spec could run as code on your machine. Regenerate servers made with 0.1.0:
