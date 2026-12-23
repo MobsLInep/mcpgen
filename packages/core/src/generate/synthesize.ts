@@ -47,7 +47,11 @@ Respond with ONLY a single JSON object (no prose, no markdown fences):
 Contract:
 - "inputShape" is an OBJECT LITERAL that is a Zod raw shape — the value assigned in \`const inputSchema = <inputShape>;\` and passed to MCP \`registerTool\`. Example: { limit: z.number().int().optional(), tags: z.array(z.string()).optional() }. It MUST start with "{" and end with "}". Use only the \`z\` import. For no parameters use {}.
 - "handlerBody" is the body of \`async function handler(args, ctx): Promise<ToolResult>\`. It MUST call the upstream operation through \`ctx.http.request({...})\` and MUST \`return\` an object of the form { content: [{ type: "text", text: ... }], isError?: boolean }.
-- NEVER build URLs by string concatenation. Pass method/path/pathParams/query/body to ctx.http.request; the client encodes them safely.
+- NEVER build URLs, forms or cookies yourself. ctx.http.request takes these fields and encodes them safely:
+  - method, path (with {name} placeholders), pathParams, query, headers, cookies: pass argument values as they are. Do not wrap them in String() or JSON.stringify(); undefined values are left out.
+  - layouts: how lists and objects are written, per place and parameter, e.g. { query: { ids: { style: "form", explode: false } } }.
+  - body, contentType (default application/json), bodyFields: marks file fields and per-field formats of a form or multipart body.
+- The user message contains a handler body derived from the API spec. Its request fields are correct: keep every one of them.
 - Read inputs from \`args\` (already validated against inputSchema). Do not re-validate.
 - Keep every argument name exactly as listed. Where a parameter is "sent as" another name, read the argument under its listed name and send it under the other.`;
 
@@ -262,6 +266,9 @@ function synthUserMessage(
     ),
     "",
     `Suggested Zod input shape (you may refine it): ${buildInputShape(candidate)}`,
+    "",
+    "Handler body derived from the API spec (keep its request fields):",
+    buildHandlerBody(candidate),
   ].join("\n");
 }
 

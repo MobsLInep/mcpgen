@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ToolCandidate } from "../ir.js";
-import { MockLlmClient } from "./llm.js";
+import { type LlmRequest, MockLlmClient } from "./llm.js";
 import type { PlannedTool } from "./plan.js";
 import {
   buildHandlerBody,
@@ -164,6 +164,44 @@ describe("fallbackSynthesize", () => {
 });
 
 describe("synthesizeTool", () => {
+  it("tells the model how to send every part of the request", async () => {
+    const requests: LlmRequest[] = [];
+    const client = {
+      complete: (request: LlmRequest) => {
+        requests.push(request);
+        return Promise.resolve({ text: "{}" });
+      },
+    };
+    const candidate = httpCandidate({
+      parameters: [
+        {
+          name: "ids",
+          location: "query",
+          required: false,
+          schema: { type: "array" },
+          explode: false,
+        },
+        {
+          name: "body",
+          location: "body",
+          required: true,
+          schema: {
+            type: "object",
+            properties: { file: { type: "string", format: "binary" } },
+          },
+          contentType: "multipart/form-data",
+        },
+      ],
+    });
+    await synthesizeTool(client as never, candidate, planned);
+    const { system, messages } = requests[0]!;
+    for (const field of ["layouts", "cookies", "contentType", "bodyFields"]) {
+      expect(system).toContain(field);
+    }
+    // The model starts from the handler that is known to be right.
+    expect(messages[0]!.content).toContain(buildHandlerBody(candidate));
+  });
+
   it("uses the deterministic fallback when no client is given", async () => {
     const code = await synthesizeTool(undefined, httpCandidate(), planned);
     expect(code.fallback).toBe(true);
