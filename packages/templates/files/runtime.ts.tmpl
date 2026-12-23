@@ -32,8 +32,28 @@ export interface HttpRequestSpec {
   readonly query?: Record<string, unknown>;
   /** Header parameters (undefined values are dropped). */
   readonly headers?: Record<string, unknown>;
-  /** JSON request body. */
+  /** Request body, written in the format that `contentType` names. */
   readonly body?: unknown;
+  /** Media type of the body (default `application/json`). */
+  readonly contentType?: string;
+  /** For form and multipart bodies: fields that need more than plain text. */
+  readonly bodyFields?: Record<string, BodyField>;
+}
+
+/** How one field of a form or multipart body is sent. */
+export interface BodyField {
+  /** The field is a file: see {@link FileInput}. */
+  readonly file?: boolean;
+  /** Media type of a multipart part. */
+  readonly contentType?: string;
+}
+
+/** A file argument. A plain string stands for a file with that text in it. */
+export interface FileInput {
+  readonly filename?: string;
+  readonly content: string;
+  /** How `content` holds the bytes (default `utf8`). */
+  readonly encoding?: "utf8" | "base64";
 }
 
 /** Result of an upstream HTTP call. */

@@ -7,7 +7,12 @@
  * into a URL unescaped (OWASP secure-MCP practice).
  */
 import type { Config, AuthScheme } from "./config.js";
-import type { HttpClient, HttpRequestSpec, HttpResponse } from "./runtime.js";
+import type {
+  FileInput,
+  HttpClient,
+  HttpRequestSpec,
+  HttpResponse,
+} from "./runtime.js";
 
 function fillPath(template: string, params: Record<string, unknown>): string {
   return template.replace(/\{([^}]+)\}/g, (_match, rawKey: string) => {
@@ -60,6 +65,106 @@ function applyAuth(
   }
 }
 
+/** Text of one value. Lists and objects have no text form, so they become JSON. */
+function toText(value: unknown): string {
+  return typeof value === "object" && value !== null
+    ? JSON.stringify(value)
+    : String(value);
+}
+
+/** The fields of a form body, one entry per list item, without missing values. */
+function formFields(body: object): [name: string, value: unknown][] {
+  return Object.entries(body).flatMap(([name, value]) =>
+    (Array.isArray(value) ? value : [value])
+      .filter((item) => item !== undefined && item !== null)
+      .map((item): [string, unknown] => [name, item]),
+  );
+}
+
+/** The bytes and name of a file argument. */
+function readFileInput(value: unknown): { filename?: string; bytes: Buffer } {
+  if (typeof value === "object" && value !== null && "content" in value) {
+    const { filename, content, encoding } = value as FileInput;
+    return { filename, bytes: Buffer.from(content, encoding ?? "utf8") };
+  }
+  return { bytes: Buffer.from(toText(value)) };
+}
+
+/** Escape a name for a Content-Disposition header, the way browsers do. */
+function quoteName(name: string): string {
+  return `"${name
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A")
+    .replace(/"/g, "%22")}"`;
+}
+
+function encodeMultipart(
+  body: object,
+  fields: NonNullable<HttpRequestSpec["bodyFields"]>,
+): { data: Buffer; contentType: string } {
+  const boundary = `mcpgen-${crypto.randomUUID()}`;
+  const chunks: Buffer[] = [];
+  for (const [name, value] of formFields(body)) {
+    const field = fields[name];
+    let disposition = `form-data; name=${quoteName(name)}`;
+    let type = field?.contentType;
+    let bytes: Buffer;
+    if (field?.file) {
+      const file = readFileInput(value);
+      // Without a filename many servers treat the part as text and refuse it.
+      disposition += `; filename=${quoteName(file.filename || name)}`;
+      type ??= "application/octet-stream";
+      bytes = file.bytes;
+    } else {
+      if (typeof value === "object") type ??= "application/json";
+      bytes = Buffer.from(toText(value));
+    }
+    const head = [
+      `--${boundary}`,
+      `Content-Disposition: ${disposition}`,
+      ...(type ? [`Content-Type: ${type}`] : []),
+    ];
+    chunks.push(
+      Buffer.from(`${head.join("\r\n")}\r\n\r\n`),
+      bytes,
+      Buffer.from("\r\n"),
+    );
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    data: Buffer.concat(chunks),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+/** Write the body in the format the API declares. */
+function encodeBody(spec: HttpRequestSpec): {
+  data: string | Buffer;
+  contentType: string;
+} {
+  const { body, contentType = "application/json", bodyFields = {} } = spec;
+  if (contentType.includes("*")) {
+    return { data: JSON.stringify(body), contentType: "application/json" };
+  }
+  if (/[/+]json\b/i.test(contentType)) {
+    return { data: JSON.stringify(body), contentType };
+  }
+  if (typeof body === "object" && body !== null) {
+    if (/^multipart\/form-data\b/i.test(contentType)) {
+      return encodeMultipart(body, bodyFields);
+    }
+    if (/^application\/x-www-form-urlencoded\b/i.test(contentType)) {
+      const data = formFields(body)
+        .map(([name, value]) =>
+          [name, toText(value)].map(encodeURIComponent).join("="),
+        )
+        .join("&");
+      return { data, contentType };
+    }
+  }
+  return { data: readFileInput(body).bytes, contentType };
+}
+
 /** Create an {@link HttpClient} bound to the given configuration. */
 export function createHttpClient(config: Config): HttpClient {
   return {
@@ -80,8 +185,9 @@ export function createHttpClient(config: Config): HttpClient {
 
       const init: RequestInit = { method: spec.method, headers };
       if (spec.body !== undefined) {
-        headers.set("Content-Type", "application/json");
-        init.body = JSON.stringify(spec.body);
+        const { data, contentType } = encodeBody(spec);
+        headers.set("Content-Type", contentType);
+        init.body = data;
       }
 
       const res = await fetch(url, init);

@@ -24,6 +24,7 @@ import {
   type SchemaPath,
   enter,
   fitsSchema,
+  isFileSchema,
   isPlainObject,
   primaryType,
   scalarEnum,
@@ -33,7 +34,16 @@ import {
 export interface SampleOptions {
   /** Include optional object properties (default false — required only). */
   readonly includeOptional?: boolean;
+  /** Sample `format: binary` strings as named files with binary content. */
+  readonly files?: boolean;
 }
+
+/** Bytes that are not valid text, so a client that decodes them is caught. */
+const SAMPLE_FILE = {
+  filename: "example.bin",
+  content: Buffer.from([0, 255, 13, 10]).toString("base64"),
+  encoding: "base64",
+};
 
 /** A string sample tuned to common OpenAPI `format`s. */
 function sampleString(schema: JsonSchemaObject): string {
@@ -72,6 +82,7 @@ export function sampleFromSchema(
   const inside = enter(path, schema);
 
   const s = schema;
+  if (options.files && isFileSchema(s)) return { ...SAMPLE_FILE };
   // Specs often carry examples of the wrong type, so only use one that fits.
   for (const value of [s.example, s.default, s.const, scalarEnum(s)?.[0]]) {
     if (value !== undefined && fitsSchema(value, s)) return value;
@@ -169,7 +180,13 @@ export function sampleToolInput(
   const args: Record<string, unknown> = {};
   for (const param of candidate.parameters) {
     if (!param.required && !includeOptional) continue;
-    const value = sampleFromSchema(param.schema, { includeOptional });
+    const value = sampleFromSchema(param.schema, {
+      includeOptional,
+      files:
+        includeOptional &&
+        param.location === "body" &&
+        !/[/+]json\b|\*/i.test(param.contentType ?? "application/json"),
+    });
     if (value === undefined) continue;
     args[argKey(param)] = includeOptional ? lengthenList(value, param) : value;
   }

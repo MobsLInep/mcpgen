@@ -160,23 +160,45 @@ function layoutOf(
   };
 }
 
-/** The body format to send: JSON when offered, then forms, then the rest. */
+/** Body formats in order of preference; anything else comes after them. */
+const BODY_FORMATS = [
+  /^application\/json\b/i,
+  /[/+]json\b/i,
+  /^multipart\/form-data\b/i,
+  /^application\/x-www-form-urlencoded\b/i,
+];
+
+/** The format to send a request body in, and the schema of its argument. */
 function chooseBody(
   content: Record<string, MediaType | undefined> | undefined,
-): { contentType: string; media: MediaType } | undefined {
-  const rank = (type: string): number =>
-    [
-      /^application\/json\b/i,
-      /[/+]json\b/i,
-      /^multipart\/form-data\b/i,
-      /^application\/x-www-form-urlencoded\b/i,
-    ].findIndex((pattern) => pattern.test(type)) >>> 0; // not found sorts last
-  const [best] = Object.entries(content ?? {})
-    .flatMap(([contentType, media]) =>
-      media?.schema ? [{ contentType, media }] : [],
-    )
-    .sort((a, b) => rank(a.contentType) - rank(b.contentType));
-  return best;
+): (MediaType & { contentType: string; schema: JsonSchema }) | undefined {
+  const rank = (type: string): number => {
+    const index = BODY_FORMATS.findIndex((format) => format.test(type));
+    return index === -1 ? BODY_FORMATS.length : index;
+  };
+  const [best] = Object.entries(content ?? {}).sort(
+    ([a, mediaA], [b, mediaB]) =>
+      // A format without a schema says too little to be useful.
+      Number(!mediaA?.schema) - Number(!mediaB?.schema) || rank(a) - rank(b),
+  );
+  if (!best) return undefined;
+  const [contentType, media] = best;
+  const schema = media?.schema ?? {};
+  if (rank(contentType) < BODY_FORMATS.length || contentType.includes("*")) {
+    return { ...media, contentType, schema };
+  }
+  // Other formats (text, XML, images) are sent exactly as given, so the
+  // argument is text or a file, whatever structure the schema describes.
+  const isText = /^text\/|xml|yaml|javascript/i.test(contentType);
+  return {
+    contentType,
+    schema:
+      typeof schema === "object" && schema.type === "string"
+        ? schema
+        : isText
+          ? { type: "string", description: `The body as ${contentType}` }
+          : { type: "string", format: "binary" },
+  };
 }
 
 /** Choose the success response schema (2xx, else `default`). */
@@ -263,18 +285,18 @@ function buildTool(
 
   const body = chooseBody(op.requestBody?.content);
   if (op.requestBody && !body) {
-    warnings.push("request body present but no schema found");
+    warnings.push("request body present but no media type declared");
   }
   if (body) {
     declared.push({
       name: "body",
       location: "body",
       required: op.requestBody?.required ?? false,
-      schema: body.media.schema ?? {},
+      schema: body.schema,
       ...(/^application\/json$/i.test(body.contentType)
         ? {}
         : { contentType: body.contentType }),
-      ...(body.media.encoding ? { encoding: body.media.encoding } : {}),
+      ...(body.encoding ? { encoding: body.encoding } : {}),
       ...(op.requestBody?.description
         ? { description: op.requestBody.description }
         : {}),

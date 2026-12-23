@@ -13,7 +13,7 @@
  */
 import { z } from "zod";
 import { type ParameterCandidate, type ToolCandidate, argKey } from "../ir.js";
-import { stringifySchema } from "../schema.js";
+import { allProperties, isFileSchema, stringifySchema } from "../schema.js";
 import type { LlmClient, LlmMessage } from "./llm.js";
 import { extractJson } from "./plan.js";
 import type { PlannedTool } from "./plan.js";
@@ -46,9 +46,41 @@ Contract:
 - Read inputs from \`args\` (already validated against inputSchema). Do not re-validate.
 - Keep every argument name exactly as listed. Where a parameter is "sent as" another name, read the argument under its listed name and send it under the other.`;
 
+/** Whether a body parameter is sent as JSON. */
+function isJsonBody({ contentType }: ParameterCandidate): boolean {
+  return contentType === undefined || /[/+]json\b|\*/i.test(contentType);
+}
+
+/** The `bodyFields` of a form or multipart body, keeping only what is needed. */
+function bodyFields(param: ParameterCandidate): Record<string, object> {
+  if (
+    !/^(multipart\/|application\/x-www-form)/i.test(param.contentType ?? "")
+  ) {
+    return {};
+  }
+  const isUpload = /^multipart\//i.test(param.contentType ?? "");
+  const entries = Object.entries(allProperties(param.schema)).map(
+    ([name, schema]) => {
+      const { items } = Object(schema) as { items?: unknown };
+      const file = isUpload && (isFileSchema(schema) || isFileSchema(items));
+      // `encoding` may list several types or a range; a part has exactly one.
+      const type = param.encoding?.[name]?.contentType?.split(",")[0]?.trim();
+      const contentType = isUpload && !type?.includes("*") ? type : undefined;
+      return [
+        name,
+        { ...(file ? { file } : {}), ...(contentType ? { contentType } : {}) },
+      ] as const;
+    },
+  );
+  return Object.fromEntries(
+    entries.filter(([, field]) => Object.keys(field).length > 0),
+  );
+}
+
 /** Map a parameter's JSON Schema to a raw-shape entry (`key: zodExpr`). */
 function shapeEntry(param: ParameterCandidate): string {
-  let expr = jsonSchemaToZod(param.schema);
+  const files = param.location === "body" && !isJsonBody(param);
+  let expr = jsonSchemaToZod(param.schema, undefined, { files });
   if (param.description) {
     expr += `.describe(${JSON.stringify(param.description)})`;
   }
@@ -107,6 +139,15 @@ export function buildHandlerBody(candidate: ToolCandidate): string {
     }
     if (bodyParam) {
       lines.push(`    body: ${argRef(bodyParam)},`);
+      if (bodyParam.contentType) {
+        lines.push(
+          `    contentType: ${JSON.stringify(bodyParam.contentType)},`,
+        );
+      }
+      const fields = bodyFields(bodyParam);
+      if (Object.keys(fields).length > 0) {
+        lines.push(`    bodyFields: ${JSON.stringify(fields)},`);
+      }
     }
     lines.push("  });");
   } else {

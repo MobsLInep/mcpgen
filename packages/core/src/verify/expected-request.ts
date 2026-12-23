@@ -31,6 +31,8 @@ interface Field {
   readonly text?: string;
   /** Set for file parts, which must also carry a filename. */
   readonly bytes?: Buffer;
+  /** The filename, when the argument names one. */
+  readonly filename?: string;
 }
 
 type Body =
@@ -168,7 +170,11 @@ function expectedBody(p: ParameterCandidate, value: unknown): Body {
         .map(
           (one): Field =>
             !isForm && (isFileSchema(schema) || isFileSchema(schema?.items))
-              ? { name, bytes: fileBytes(one) }
+              ? {
+                  name,
+                  bytes: fileBytes(one),
+                  filename: (one as { filename?: string }).filename,
+                }
               : { name, text: text(one) },
         );
     });
@@ -368,6 +374,7 @@ async function compareBody(
         return (
           typeof part !== "string" &&
           part.name !== "" &&
+          (field.filename ?? part.name) === part.name &&
           field.bytes.equals(Buffer.from(await part.arrayBuffer()))
         );
       }),
