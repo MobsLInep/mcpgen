@@ -135,6 +135,19 @@ export function argKey(parameter: ParameterCandidate): string {
 }
 
 /**
+ * Whether a body can carry files: a multipart form, or a format that is sent
+ * exactly as given. JSON and urlencoded forms only hold text.
+ */
+export function carriesFiles(parameter: ParameterCandidate): boolean {
+  return (
+    parameter.location === "body" &&
+    !/[/+]json\b|\*|^application\/x-www-form-urlencoded\b/i.test(
+      parameter.contentType ?? "application/json",
+    )
+  );
+}
+
+/**
  * Give parameters that share a name their own argument, such as `id__path` and
  * `id__query`. The parameters of one tool become the keys of one object, so
  * without this one of them would silently replace the other.

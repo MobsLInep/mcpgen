@@ -18,6 +18,7 @@ import {
   type ParameterCandidate,
   type ToolCandidate,
   argKey,
+  carriesFiles,
 } from "../ir.js";
 import {
   EMPTY_PATH,
@@ -187,10 +188,7 @@ export function sampleToolInput(
     if (!param.required && !includeOptional) continue;
     const value = sampleFromSchema(param.schema, {
       includeOptional,
-      files:
-        includeOptional &&
-        param.location === "body" &&
-        !/[/+]json\b|\*/i.test(param.contentType ?? "application/json"),
+      files: includeOptional && carriesFiles(param),
     });
     if (value === undefined) continue;
     args[argKey(param)] = includeOptional ? lengthenList(value, param) : value;

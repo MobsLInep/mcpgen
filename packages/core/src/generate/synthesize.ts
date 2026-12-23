@@ -12,7 +12,12 @@
  * it is used when no LLM is available or when the model output stays invalid.
  */
 import { z } from "zod";
-import { type ParameterCandidate, type ToolCandidate, argKey } from "../ir.js";
+import {
+  type ParameterCandidate,
+  type ToolCandidate,
+  argKey,
+  carriesFiles,
+} from "../ir.js";
 import { allProperties, isFileSchema, stringifySchema } from "../schema.js";
 import type { LlmClient, LlmMessage } from "./llm.js";
 import { extractJson } from "./plan.js";
@@ -45,11 +50,6 @@ Contract:
 - NEVER build URLs by string concatenation. Pass method/path/pathParams/query/body to ctx.http.request; the client encodes them safely.
 - Read inputs from \`args\` (already validated against inputSchema). Do not re-validate.
 - Keep every argument name exactly as listed. Where a parameter is "sent as" another name, read the argument under its listed name and send it under the other.`;
-
-/** Whether a body parameter is sent as JSON. */
-function isJsonBody({ contentType }: ParameterCandidate): boolean {
-  return contentType === undefined || /[/+]json\b|\*/i.test(contentType);
-}
 
 /** The `bodyFields` of a form or multipart body, keeping only what is needed. */
 function bodyFields(param: ParameterCandidate): Record<string, object> {
@@ -98,7 +98,7 @@ function layouts(
 
 /** Map a parameter's JSON Schema to a raw-shape entry (`key: zodExpr`). */
 function shapeEntry(param: ParameterCandidate): string {
-  const files = param.location === "body" && !isJsonBody(param);
+  const files = carriesFiles(param);
   let expr = jsonSchemaToZod(param.schema, undefined, { files });
   if (param.description) {
     expr += `.describe(${JSON.stringify(param.description)})`;

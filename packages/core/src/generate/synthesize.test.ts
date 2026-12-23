@@ -90,6 +90,35 @@ describe("buildInputShape", () => {
   });
 });
 
+describe("file arguments", () => {
+  const upload = (contentType: string) =>
+    buildInputShape(
+      httpCandidate({
+        parameters: [
+          {
+            name: "body",
+            location: "body",
+            required: true,
+            contentType,
+            schema: {
+              type: "object",
+              properties: { file: { type: "string", format: "binary" } },
+            },
+          },
+        ],
+      }),
+    );
+
+  it("take a filename and bytes only where the format can carry them", () => {
+    expect(upload("multipart/form-data")).toContain("filename");
+    // apacta: a urlencoded form has no file parts, so this is plain text.
+    expect(upload("application/x-www-form-urlencoded")).toContain(
+      "file: z.string().optional()",
+    );
+    expect(upload("application/json")).toContain("file: z.string().optional()");
+  });
+});
+
 describe("buildHandlerBody (http)", () => {
   it("routes every parameter location into the request spec safely", () => {
     const body = buildHandlerBody(httpCandidate());
