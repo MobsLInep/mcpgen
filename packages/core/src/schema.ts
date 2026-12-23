@@ -106,6 +106,8 @@ export function fitsSchema(
       const required = Array.isArray(schema.required) ? schema.required : [];
       return (
         required.every((key) => value[key as string] !== undefined) &&
+        (schema.additionalProperties !== false ||
+          Object.keys(value).every((key) => key in properties)) &&
         Object.entries(properties).every(
           ([key, inner]) => value[key] === undefined || fits(value[key], inner),
         )

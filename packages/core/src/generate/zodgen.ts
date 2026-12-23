@@ -121,7 +121,10 @@ function objectSchemaToZod(
     if (!required.has(key)) expr += ".optional()";
     return `    ${propertyKey(key)}: ${expr},`;
   });
-  return `z.object({\n${entries.join("\n")}\n  })`;
+  // Zod drops properties it does not know. JSON Schema allows them unless the
+  // schema says otherwise, and dropping them would change the request.
+  const extra = schema.additionalProperties === false ? "" : ".passthrough()";
+  return `z.object({\n${entries.join("\n")}\n  })${extra}`;
 }
 
 /** Emit a safe object-literal key (bare identifier or quoted string). */
