@@ -56,17 +56,17 @@ function envList(value: string | undefined): string[] {
 }
 
 /** Auth schemes derived from the source spec at generation time. */
-const AUTH_SCHEMES: AuthScheme[] = {{AUTH_SCHEMES}};
+const AUTH_SCHEMES: AuthScheme[] = {{AUTH_SCHEMES:code}};
 
 function envTransport(): "stdio" | "http" {
-  const t = (process.env.MCPGEN_TRANSPORT ?? "{{DEFAULT_TRANSPORT}}").toLowerCase();
+  const t = (process.env.MCPGEN_TRANSPORT ?? {{DEFAULT_TRANSPORT:ts}}).toLowerCase();
   return t === "http" ? "http" : "stdio";
 }
 
 /** Load configuration from the environment. */
 export function loadConfig(): Config {
   const baseUrl =
-    process.env.MCPGEN_API_BASE_URL ?? "{{API_BASE_URL}}";
+    process.env.MCPGEN_API_BASE_URL ?? {{API_BASE_URL:ts}};
   if (!baseUrl) {
     throw new Error(
       "No upstream base URL configured. Set MCPGEN_API_BASE_URL.",

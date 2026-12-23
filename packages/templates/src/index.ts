@@ -7,11 +7,16 @@
  * extension keeps them out of `tsc`/ESLint); `packages/core` reads and renders
  * them when assembling a project.
  *
- * Rendering is a deliberately tiny `{{TOKEN}}` substitution — no logic lives in
- * templates, keeping all generation decisions in `core`.
+ * Rendering is a deliberately tiny `{{TOKEN:context}}` substitution — no logic
+ * lives in templates, keeping all generation decisions in `core`. The context
+ * says what kind of place the token is in, and the renderer escapes for it.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { type TemplateValue, fillSlots } from "./escape.js";
+
+export { escapeFor, rawCode, RawCode } from "./escape.js";
+export type { EscapeContext, TemplateValue } from "./escape.js";
 
 /** Describes a single MCP server code template. */
 export interface TemplateDescriptor {
@@ -27,7 +32,10 @@ export interface TemplateDescriptor {
 export const templates: TemplateDescriptor[] = [
   { id: "package.json.tmpl", description: "Generated server package manifest" },
   { id: "tsconfig.json.tmpl", description: "TypeScript config for the server" },
-  { id: "server.ts.tmpl", description: "MCP server entry (stdio + Streamable HTTP)" },
+  {
+    id: "server.ts.tmpl",
+    description: "MCP server entry (stdio + Streamable HTTP)",
+  },
   { id: "http.ts.tmpl", description: "Safe upstream HTTP client" },
   { id: "runtime.ts.tmpl", description: "Shared tool/runtime types" },
   { id: "config.ts.tmpl", description: "Environment-driven configuration" },
@@ -61,25 +69,20 @@ export function loadTemplate(id: string): string {
 }
 
 /**
- * Render a template, replacing every `{{KEY}}` with `vars[KEY]`. An unknown
- * `{{KEY}}` (one with no matching var) is left untouched so missing
- * substitutions are visible in the output rather than silently blanked.
+ * Render a template, escaping every value for the place it goes into. See
+ * `escape.ts` for the contexts a `{{KEY:context}}` slot can name.
  */
 export function renderTemplate(
   id: string,
-  vars: Record<string, string>,
+  vars: Readonly<Record<string, TemplateValue>>,
 ): string {
-  return loadTemplate(id).replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
-    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key]! : match,
-  );
+  return fillSlots(loadTemplate(id), vars);
 }
 
-/** Render an in-memory template string (same `{{KEY}}` rules as {@link renderTemplate}). */
+/** Render an in-memory template string (same rules as {@link renderTemplate}). */
 export function renderString(
   template: string,
-  vars: Record<string, string>,
+  vars: Readonly<Record<string, TemplateValue>>,
 ): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
-    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key]! : match,
-  );
+  return fillSlots(template, vars);
 }
