@@ -234,6 +234,21 @@ function mapLocation(location: string | undefined): ParameterLocation {
   }
 }
 
+/**
+ * OpenAPI says to ignore a header parameter called Authorization. As a tool
+ * argument it would make the model ask for, and see, the user's credentials.
+ */
+function isAuthorizationHeader(p: Parameter): boolean {
+  return p.in === "header" && p.name?.toLowerCase() === "authorization";
+}
+
+/** Whether a credential is already sent in the Authorization header. */
+function usesAuthorizationHeader(auth: AuthRequirement): boolean {
+  return auth.scheme === "apiKey"
+    ? auth.location === "header" && auth.name?.toLowerCase() === "authorization"
+    : ["http", "oauth2", "openIdConnect"].includes(auth.scheme);
+}
+
 /** Resolve a security requirement list into normalized {@link AuthRequirement}s. */
 function resolveAuth(
   requirements: SecurityRequirement[] | undefined,
@@ -274,8 +289,10 @@ function buildTool(
 
   // Merge path-level and operation-level parameters (operation wins on name+in).
   const mergedParams = new Map<string, Parameter>();
+  let hasAuthorizationParam = false;
   for (const p of [...pathParams, ...(op.parameters ?? [])]) {
-    if (p.name) mergedParams.set(`${p.in ?? "query"}:${p.name}`, p);
+    if (isAuthorizationHeader(p)) hasAuthorizationParam = true;
+    else if (p.name) mergedParams.set(`${p.in ?? "query"}:${p.name}`, p);
   }
   const declared: ParameterCandidate[] = [...mergedParams.values()].map((p) => {
     const location = mapLocation(p.in);
@@ -326,6 +343,9 @@ function buildTool(
     op.security ?? doc.security,
     doc.components?.securitySchemes,
   );
+  if (hasAuthorizationParam && !auth.some(usesAuthorizationHeader)) {
+    auth.push({ scheme: "apiKey", name: "Authorization", location: "header" });
+  }
 
   return {
     name,

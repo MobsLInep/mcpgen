@@ -75,7 +75,10 @@ function schemeFromRequirement(req: AuthRequirement): AuthScheme | undefined {
         in: location,
         name,
         envVar: envVarFromName(name),
-        note: `API key sent as the "${name}" ${location}.`,
+        note:
+          location === "header" && name.toLowerCase() === "authorization"
+            ? 'The whole "Authorization" header, including any prefix such as "Bearer "'
+            : `API key sent as the "${name}" ${location}.`,
       };
     }
     case "http":

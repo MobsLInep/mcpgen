@@ -44,10 +44,14 @@ describe("an Authorization header parameter", () => {
   });
 
   it("adds no second credential when the spec already declares one", async () => {
+    const clientCredentials = {
+      tokenUrl: "https://auth.example.com/token",
+      scopes: {},
+    };
     const schemes: [string, object][] = [
       ["bearer", { type: "http", scheme: "bearer" }],
       ["key", { type: "apiKey", in: "header", name: "Authorization" }],
-      ["oauth", { type: "oauth2", flows: {} }],
+      ["oauth", { type: "oauth2", flows: { clientCredentials } }],
     ];
     for (const [name, scheme] of schemes) {
       const tool = await parse({

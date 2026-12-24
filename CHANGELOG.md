@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A header parameter called `Authorization` is no longer a tool argument. Set the
+  whole header in `MCPGEN_AUTHORIZATION`, for example `Bearer <key>`, unless the
+  spec already declares a bearer, basic or OAuth credential.
+
+### Fixed
+
+- GitHub's API failed verification although its server was fine: test values for
+  schemas with `anyOf` or `oneOf` left out the fields around them.
+- Fields of `anyOf` and `oneOf` branches were dropped when the object also says
+  `additionalProperties: false`.
+
 ## [0.1.1] — 2026-12-23
 
 **Upgrade if you generate servers from specs you do not control.** In 0.1.0, text
@@ -99,5 +114,6 @@ security:lint`), enforced coverage thresholds, property tests (fast-check), a
   landing README, issue/PR templates, a Contributor Covenant Code of Conduct, and
   a seeded `good first issue` set.
 
+[Unreleased]: https://github.com/MobsLInep/mcpgen/compare/v0.1.1...HEAD
 [0.1.1]: https://github.com/MobsLInep/mcpgen/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MobsLInep/mcpgen/releases/tag/v0.1.0

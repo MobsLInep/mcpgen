@@ -1,6 +1,6 @@
 # Incidents
 
-The bugs found in mcpgen 0.1.0 and fixed in 0.1.1. The audit ran mcpgen on 40
+The bugs found in mcpgen 0.1.0 and fixed in 0.1.1, and those found since. The audit ran mcpgen on 40
 random real OpenAPI specs on 23 December 2026. "Strict mock" is the check added
 in this release: it compares every request with what the spec describes.
 
@@ -165,3 +165,19 @@ Tests are in `packages/core/src/generate/` unless a path is given.
 - **Cause:** Two regular expressions retried from every position, so twice the length took four times as long.
 - **Fix:** Names are trimmed with a simple loop, and the mock compares paths piece by piece.
 - **Test:** `../hostile-input.test.ts` has a time limit.
+
+## 21. GitHub's API failed verification for no reason
+
+- **What broke:** mcpgen said "verification failed" for GitHub's API, but the server was fine. The test calls for 17 of its 1,307 tools were wrong.
+- **Found by:** Trying GitHub's API, which was not in the benchmark.
+- **Cause:** Some of its bodies list their fields, then use `anyOf` to say which are required. The code that makes test values looked only at the `anyOf` part, so it lost the fields.
+- **Fix:** The branch is combined with the schema around it.
+- **Test:** `../verify/sample.test.ts`, "anyOf and oneOf next to other keywords".
+
+## 22. Tools asked the model for the API key
+
+- **What broke:** 7 SendGrid tools had an `Authorization` argument, 4 of them required. The model had to ask for the key and could see it.
+- **Found by:** Reviewing the SendGrid tools.
+- **Cause:** The spec lists the header as a parameter. OpenAPI says tools must ignore that, but mcpgen treated it like any other.
+- **Fix:** It is no longer an argument. The server reads it from the environment.
+- **Test:** `requests-authorization.test.ts`.

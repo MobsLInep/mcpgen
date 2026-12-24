@@ -33,6 +33,10 @@ reads. Typical variables:
 | `oauth` / bearer | `MCPGEN_BEARER_TOKEN` | `Authorization: Bearer …`          |
 | `none`           | —                     | no credentials attached            |
 
+If a spec lists `Authorization` as a header parameter and declares no matching
+security scheme, set the whole header in `MCPGEN_AUTHORIZATION`, for example
+`Bearer <key>`. It is never a tool argument, so the model does not see it.
+
 ```bash
 cp .env.example .env
 # edit:
