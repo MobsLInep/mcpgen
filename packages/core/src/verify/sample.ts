@@ -69,6 +69,37 @@ function sampleString(schema: JsonSchemaObject): string {
 }
 
 /**
+ * A schema with one of its `oneOf`/`anyOf` branches folded in: both apply, so
+ * the fields around the branches must not get lost. `undefined` when the branch
+ * is for another type, or cannot be described.
+ */
+function withBranch(
+  parent: JsonSchemaObject,
+  branch: JsonSchema,
+): JsonSchemaObject | undefined {
+  if (typeof branch === "boolean") return branch ? parent : undefined;
+  const type = primaryType(parent);
+  if (type && (primaryType(branch) ?? type) !== type) return undefined;
+  // The parent's own examples were tried before and did not fit.
+  const own = { ...parent };
+  delete own.example;
+  delete own.default;
+  const required = [own.required, branch.required].flatMap((names) =>
+    Array.isArray(names) ? (names as unknown[]) : [],
+  );
+  const properties = {
+    ...(own.properties as object | undefined),
+    ...(branch.properties as object | undefined),
+  };
+  return {
+    ...own,
+    ...branch,
+    ...(Object.keys(properties).length > 0 ? { properties } : {}),
+    ...(required.length > 0 ? { required } : {}),
+  };
+}
+
+/**
  * Synthesize a deterministic example value for a JSON Schema. Honors `example`,
  * `default`, `const`, and `enum` when they fit the schema; otherwise derives a minimal value
  * from `type`. Unknown/empty schemas fall back to a short string. Where a schema
@@ -107,14 +138,18 @@ export function sampleFromSchema(
       ? Object.assign({}, ...parts)
       : parts[0];
   }
-  for (const branches of [s.oneOf, s.anyOf]) {
+  for (const key of ["oneOf", "anyOf"] as const) {
+    const { [key]: branches, ...parent } = s;
     if (!Array.isArray(branches) || branches.length === 0) continue;
-    // Either branch will do: take the first that has a sample.
+    // Any branch will do: take the first that has a sample.
     for (const branch of branches as JsonSchema[]) {
-      const value = sampleFromSchema(branch, options, inside);
+      const combined = withBranch(parent, branch);
+      if (!combined || inside.has(branch as object)) continue;
+      const path = enter(inside, branch as object);
+      const value = sampleFromSchema(combined, options, path);
       if (value !== undefined) return value;
     }
-    return undefined;
+    if (primaryType(parent) === undefined) return undefined;
   }
 
   const type = primaryType(s);

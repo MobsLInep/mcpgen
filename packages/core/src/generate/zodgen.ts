@@ -125,7 +125,10 @@ function objectSchemaToZod(
   });
   // Zod drops properties it does not know. JSON Schema allows them unless the
   // schema says otherwise, and dropping them would change the request.
-  const extra = schema.additionalProperties === false ? "" : ".passthrough()";
+  // Next to `oneOf` or `anyOf`, "no others" would also forbid their fields.
+  const closed =
+    schema.additionalProperties === false && !schema.oneOf && !schema.anyOf;
+  const extra = closed ? "" : ".passthrough()";
   return `z.object({\n${entries.join("\n")}\n  })${extra}`;
 }
 

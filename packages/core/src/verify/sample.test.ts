@@ -152,3 +152,67 @@ describe("sampleFromSchema — spec examples of the wrong type", () => {
     });
   });
 });
+
+describe("sampleFromSchema — anyOf and oneOf next to other keywords", () => {
+  const string = { type: "string" };
+  const full = { includeOptional: true };
+
+  it("keeps the fields of the schema around the branches", () => {
+    // From GitHub: at least one of the fields must be given.
+    const reviewers = {
+      type: "object",
+      properties: { reviewers: string, teams: string },
+      anyOf: [{ required: ["reviewers"] }, { required: ["teams"] }],
+    };
+    expect(sampleFromSchema(reviewers)).toEqual({ reviewers: "example" });
+    expect(sampleFromSchema(reviewers, full)).toEqual({
+      reviewers: "example",
+      teams: "example",
+    });
+  });
+
+  it("combines required fields of both, with the narrower type", () => {
+    // From GitHub's checks/create.
+    const check = {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: string,
+        status: { type: "string", enum: ["queued", "completed"] },
+      },
+      oneOf: [
+        {
+          required: ["status", "conclusion"],
+          properties: { status: { enum: ["completed"] }, conclusion: string },
+        },
+        { properties: { status: { enum: ["queued"] } } },
+      ],
+    };
+    expect(sampleFromSchema(check)).toEqual({
+      name: "example",
+      status: "completed",
+      conclusion: "example",
+    });
+  });
+
+  it("keeps the type of a value that is not an object", () => {
+    expect(sampleFromSchema({ type: "integer", anyOf: [{ minimum: 3 }] })).toBe(
+      3,
+    );
+    expect(
+      sampleFromSchema({ type: "string", oneOf: [{ type: "null" }, {}] }),
+    ).toBe("example");
+  });
+
+  it("stops when a branch leads back to the schema", () => {
+    const node: Record<string, unknown> = {
+      type: "object",
+      properties: { name: string },
+    };
+    node.anyOf = [node, { required: ["name"] }];
+    expect(sampleFromSchema(node)).toEqual({ name: "example" });
+    const loop: Record<string, unknown> = {};
+    loop.anyOf = [loop];
+    expect(sampleFromSchema(loop)).toBeUndefined();
+  });
+});

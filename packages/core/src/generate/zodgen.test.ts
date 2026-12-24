@@ -80,6 +80,24 @@ describe("jsonSchemaToZod — composites", () => {
   });
 });
 
+describe("jsonSchemaToZod — closed objects", () => {
+  const closed = {
+    type: "object",
+    properties: { a: { type: "string" } },
+    additionalProperties: false,
+  };
+
+  it("lets the fields of oneOf and anyOf branches through", () => {
+    expect(jsonSchemaToZod(closed)).not.toContain(".passthrough()");
+    const branches = [{ properties: { b: { type: "string" } } }];
+    for (const key of ["oneOf", "anyOf"]) {
+      expect(jsonSchemaToZod({ ...closed, [key]: branches })).toContain(
+        ".passthrough()",
+      );
+    }
+  });
+});
+
 describe("propertyKey", () => {
   it("keeps valid identifiers bare", () => {
     expect(propertyKey("petId")).toBe("petId");
