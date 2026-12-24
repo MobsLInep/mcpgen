@@ -4,7 +4,7 @@ import { CORE_VERSION, describeEngine } from "./index";
 
 describe("@mcpgen/core", () => {
   it("exposes a version", () => {
-    expect(CORE_VERSION).toBe("0.1.1");
+    expect(CORE_VERSION).toBe("0.1.2");
     for (const name of ["cli", "core", "templates"]) {
       const url = new URL(`../../${name}/package.json`, import.meta.url);
       expect(JSON.parse(readFileSync(url, "utf8")).version).toBe(CORE_VERSION);

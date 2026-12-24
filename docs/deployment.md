@@ -107,8 +107,8 @@ To cut a release:
 
 ```bash
 # bump versions in the three package.json files, commit, then:
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
 ### The web UI + API with Docker Compose
